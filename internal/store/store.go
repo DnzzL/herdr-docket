@@ -33,6 +33,12 @@ CREATE TABLE IF NOT EXISTS pilots (
 	repo    TEXT PRIMARY KEY,
 	data    TEXT NOT NULL              -- the pilot as JSON
 );
+CREATE TABLE IF NOT EXISTS settings (
+	scope   TEXT NOT NULL,             -- "" everywhere, else a repo
+	key     TEXT NOT NULL,
+	value   TEXT NOT NULL,
+	PRIMARY KEY (scope, key)
+);
 CREATE TABLE IF NOT EXISTS counters (
 	prefix  TEXT PRIMARY KEY,
 	n       INTEGER NOT NULL
@@ -221,3 +227,35 @@ func (x *Tx) Pilots() (map[string]task.Pilot, error) {
 
 // Now is the transaction's clock, in RFC 3339.
 func (x *Tx) Now() string { return x.now }
+
+// Settings returns every setting changed from docket settings, by scope.
+func (x *Tx) Settings() (map[string]map[string]string, error) {
+	rows, err := x.tx.QueryContext(x.ctx, `SELECT scope, key, value FROM settings`)
+	if err != nil {
+		return nil, fmt.Errorf("store: settings: %v", err)
+	}
+	defer rows.Close()
+	out := map[string]map[string]string{}
+	for rows.Next() {
+		var scope, k, v string
+		if err := rows.Scan(&scope, &k, &v); err != nil {
+			return nil, err
+		}
+		if out[scope] == nil {
+			out[scope] = map[string]string{}
+		}
+		out[scope][k] = v
+	}
+	return out, rows.Err()
+}
+
+func (x *Tx) SetSetting(scope, k, v string) error {
+	_, err := x.tx.ExecContext(x.ctx,
+		`INSERT INTO settings(scope, key, value) VALUES(?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`, scope, k, v)
+	return err
+}
+
+func (x *Tx) UnsetSetting(scope, k string) error {
+	_, err := x.tx.ExecContext(x.ctx, `DELETE FROM settings WHERE scope = ? AND key = ?`, scope, k)
+	return err
+}

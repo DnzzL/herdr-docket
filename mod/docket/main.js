@@ -32,6 +32,7 @@ export default class Docket extends View {
     this.feedback = InputState.new({ placeholder: "What should change?" });
     this.form = null;
     this.pilot = null;      // the focused space's autopilot, from docket
+    this.prefs = null;      // the settings view, when open
     this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
     if (checking()) return;
     this.refresh(cx);
@@ -114,6 +115,122 @@ export default class Docket extends View {
     });
   }
 
+  // ---- settings: docket settings, per repo or everywhere ----
+
+  openPrefs(cx, scope) {
+    const sp = this.space();
+    this.prefs = { scope, repo: sp?.folder ?? "", machine: sp?.machine ?? "", rows: null, inputs: {} };
+    this.message = "";
+    this.loadPrefs(cx);
+    cx.notify();
+  }
+
+  scopeArgs() {
+    const p = this.prefs;
+    return p.scope === "repo" ? ["--repo", p.repo] : ["--everywhere"];
+  }
+
+  loadPrefs(cx) {
+    const p = this.prefs;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("docket", ["settings", "--json", ...this.scopeArgs()], { on: p.machine || null, timeout: 10000 });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+        p.rows = JSON.parse(r.stdout).settings;
+        for (const row of p.rows) {
+          const input = p.inputs[row.key] ?? this.makeInput(row.key, row.value);
+          if (input && !input.focused) input.set_value(row.value);
+        }
+      } catch (e) { this.message = String(e.message ?? e); }
+      cx.notify();
+    });
+  }
+
+  setPref(cx, key, value) {
+    const p = this.prefs;
+    this.act(cx, p.machine, ["settings", "set", key, String(value), ...this.scopeArgs()], () => this.loadPrefs(cx));
+  }
+
+  resetPref(cx, key) {
+    const p = this.prefs;
+    this.act(cx, p.machine, ["settings", "unset", key, ...this.scopeArgs()], () => this.loadPrefs(cx));
+  }
+
+  // Text fields, made when the settings load (never during render).
+  makeInput(key, value) {
+    const TEXT = ["review.agent", "review.model", "worker.agent", "worker.model", "captain.agent", "captain.model", "autopilot.every"];
+    const multi = key === "autopilot.rules";
+    if (!multi && !TEXT.includes(key)) return null;
+    const st = multi ? TextareaState.new({ value }) : InputState.new({ value, placeholder: "default" });
+    st.focused = false;
+    st.on("focus", () => { st.focused = true; });
+    st.on("blur", () => { st.focused = false; });
+    if (!multi) st.on("submit", (_e, cx) => this.setPref(cx, key, st.value().trim()));
+    this.prefs.inputs[key] = st;
+    return st;
+  }
+
+  prefsView(t) {
+    const p = this.prefs;
+    const mine = (row) => row.source === (p.scope === "repo" ? "repo" : "everywhere");
+    const LABELS = {
+      "review.on": "Review", "review.rounds": "Fix rounds", "review.must_fix": "Must fix", "review.agent": "Reviewer agent",
+      "review.model": "Reviewer model", "merge": "Merge", "pr": "Pull request per task", "max_running": "Tasks at once",
+      "worker.agent": "Worker agent", "worker.model": "Worker model", "captain.agent": "Captain agent",
+      "captain.model": "Captain model", "autopilot.every": "Autopilot every", "autopilot.rules": "Autopilot rules",
+    };
+    const ORDER = ["review.on", "review.rounds", "review.must_fix", "review.agent", "review.model", "merge", "pr",
+      "max_running", "worker.agent", "worker.model", "captain.agent", "captain.model", "autopilot.every", "autopilot.rules"];
+    const control = (row) => {
+      const k = row.key, v = row.value;
+      const chips = (opts) => h_flex().gap(4).flex_wrap().children(opts.map(([val, label, on]) =>
+        this.chip(`dk-p-${k}-${val}`, label, on ?? v === val, (_e, cx) => this.setPref(cx, k, val), t)));
+      if (k === "review.on" || k === "pr") return chips([["true", "On"], ["false", "Off"]]);
+      if (k === "merge") return chips([["ask", "Ask me"], ["checks", "After checks"], ["auto", "On its own"]]);
+      if (k === "review.must_fix") {
+        const set = v.split(",").filter(Boolean);
+        return h_flex().gap(4).children(["blocker", "major", "minor"].map((l) =>
+          this.chip(`dk-p-mf-${l}`, l, set.includes(l), (_e, cx) =>
+            this.setPref(cx, k, (set.includes(l) ? set.filter((x) => x !== l) : [...set, l]).join(",")), t)));
+      }
+      if (k === "max_running" || k === "review.rounds") {
+        const n = parseInt(v, 10) || 0, min = k === "max_running" ? 1 : 0;
+        return h_flex().gap(6).items_center()
+          .child(this.button(`dk-p-${k}-dec`, "−", false, (_e, cx) => n > min && this.setPref(cx, k, n - 1), t))
+          .child(div().w(24).text_center().child(String(n)))
+          .child(this.button(`dk-p-${k}-inc`, "+", false, (_e, cx) => this.setPref(cx, k, n + 1), t));
+      }
+      if (k === "autopilot.rules") {
+        const st = p.inputs[k];
+        if (!st) return div();
+        return v_flex().gap(6)
+          .child(div().h(150).p(8).rounded(8).border_1().border_color(t.input).bg(t.background)
+            .child(Textarea.new(st).w_full().h_full().text_size(12)))
+          .child(h_flex().justify_end().child(this.button("dk-p-rules", "Save rules", false, (_e, cx) => this.setPref(cx, k, st.value()), t)));
+      }
+      if (!p.inputs[k]) return div();
+      return Input.new(p.inputs[k]).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5);
+    };
+    const rows = (p.rows ?? []).slice().sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
+    return v_flex().id("dk-prefs-view").size_full().overflow_y_scrollbar().px(14).pb(16)
+      .child(h_flex().id("dk-prefs-back").pt(12).pb(6).cursor_pointer().text_color(t.muted)
+        .on_click((_e, cx) => { this.prefs = null; cx.notify(); }).child("‹ Tasks"))
+      .child(div().text_size(15).font_semibold().child("Settings"))
+      .child(h_flex().gap(4).pt(8)
+        .when(Boolean(p.repo), (el) => el.child(this.chip("dk-ps-repo", `This repo (${p.repo.split("/").pop()})`, p.scope === "repo", (_e, cx) => this.openPrefs(cx, "repo"), t)))
+        .child(this.chip("dk-ps-all", "Everywhere", p.scope === "everywhere", (_e, cx) => this.openPrefs(cx, "everywhere"), t)))
+      .child(div().pt(6).text_size(11.5).text_color(t.dim).child("Changes apply to tasks added from now on. Agent commands and notifications stay in ~/.config/docket/config.toml."))
+      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(this.message)))
+      .when(!p.rows, (el) => el.child(div().pt(12).text_color(t.dim).child("Loading…")))
+      .children(rows.map((row) => v_flex().id(`dk-p-row-${row.key}`).pt(14).gap(5)
+        .child(h_flex().items_center().gap(8)
+          .child(div().flex_1().text_size(12.5).font_medium().child(LABELS[row.key] ?? row.key))
+          .child(div().text_size(11).text_color(t.dim).child(row.source))
+          .when(mine(row), (el) => el.child(div().id(`dk-p-reset-${row.key}`).text_size(11).text_color(t.accent).cursor_pointer()
+            .on_click((_e, cx) => this.resetPref(cx, row.key)).child("Reset"))))
+        .child(control(row))));
+  }
+
   tick() {
     const where = [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
     for (const on of where) exec("docket", ["tick"], { on, timeout: 60000 }).catch(() => {});
@@ -181,6 +298,7 @@ export default class Docket extends View {
     const open = this.openTask();
     if (open) return root.child(this.detail(open, t, cx));
     if (this.form) return root.child(this.addForm(t, cx));
+    if (this.prefs) return root.child(this.prefsView(t));
     return root.child(this.header(t)).child(this.list(t));
   }
 
@@ -204,7 +322,9 @@ export default class Docket extends View {
         .child(h_flex().gap(8).items_center()
           .child(div().text_size(15).font_semibold().child("Tasks"))
           .when(needs > 0, (el) => el.child(div().px(7).rounded(9).bg(t.blocked).text_color(t.background).text_size(11.5).child(String(needs)))))
-        .child(this.button("dk-add", "+ Add", false, (_e, cx) => this.startForm(cx), t)))
+        .child(h_flex().gap(6)
+          .child(this.button("dk-prefs", "⚙", false, (_e, cx) => this.openPrefs(cx, this.space()?.folder ? "repo" : "everywhere"), t))
+          .child(this.button("dk-add", "+ Add", false, (_e, cx) => this.startForm(cx), t))))
       .child(Input.new(this.filter).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5))
       .child(h_flex().gap(4)
         .child(this.chip("dk-space", "This space", this.scope === "space", (_e, cx) => { this.scope = "space"; cx.notify(); }, t))

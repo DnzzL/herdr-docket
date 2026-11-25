@@ -51,6 +51,7 @@ const usage = `docket - tasks worked by coding agents in herdr
   captain [--repo DIR]
   autopilot [on|off] [--repo DIR] [--every 60m] [--direction "…"] [--json]
   autopilot note "<progress>"                          (captain)
+  settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
   --on MACHINE <command>   run the command on another herdr machine
 
   agents ($DOCKET_TASK, $DOCKET_ROLE):
@@ -130,6 +131,16 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return err
 	}
 	defer st.Close()
+	var over map[string]map[string]string
+	if err := st.Do(ctx, func(x *store.Tx) (err error) { over, err = x.Settings(); return err }); err != nil {
+		return err
+	}
+	if cfg, err = cfg.WithSettings(over); err != nil {
+		if args[0] != "settings" {
+			return fmt.Errorf("%v (fix it with docket settings)", err)
+		}
+		fmt.Fprintf(stderr, "docket: %v\n", err) // settings must still work, to fix it
+	}
 	bin := getenv("DOCKET_BIN")
 	if bin == "" {
 		if bin, err = os.Executable(); err != nil {
@@ -176,6 +187,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.captain(ctx, rest)
 	case "autopilot":
 		return c.autopilot(ctx, rest)
+	case "settings":
+		return c.settings(ctx, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return nil

@@ -26,7 +26,10 @@ type Config struct {
 	Notify     Notify                    `toml:"notify"`
 	Repos      map[string]toml.Primitive `toml:"repos"`
 
-	md toml.MetaData
+	md         toml.MetaData
+	everywhere map[string]string            // set from docket settings, over the file's globals
+	over       map[string]map[string]string // set from docket settings per repo, over its table
+	fileOnly   *Config                      // the globals before everywhere
 }
 
 type Role struct {
@@ -121,14 +124,20 @@ func Load(path, home string) (Config, error) {
 
 // For returns the settings for repo: the globals with its table laid over.
 func (c Config) For(repo string) (Config, error) {
-	p, ok := c.Repos[canonical(repo)]
-	if !ok {
+	p, inFile := c.Repos[canonical(repo)]
+	over, inDB := c.over[canonical(repo)]
+	if !inFile && !inDB {
 		return c, nil
 	}
 	out := c
 	out.Review.MustFix = append([]string(nil), c.Review.MustFix...)
-	if err := c.md.PrimitiveDecode(p, &out); err != nil {
-		return c, fmt.Errorf("config repos.%q: %v", repo, err)
+	if inFile {
+		if err := c.md.PrimitiveDecode(p, &out); err != nil {
+			return c, fmt.Errorf("config repos.%q: %v", repo, err)
+		}
+	}
+	if err := out.apply(over); err != nil {
+		return c, fmt.Errorf("settings for %s: %v", repo, err)
 	}
 	return out, out.validate()
 }

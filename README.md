@@ -135,6 +135,22 @@ When the direction names a stopping goal, the captain turns autopilot off once
 the goal is met. Ideas on a schedule work the same way: a direction like
 "propose 3 ideas as tasks" adds tasks that wait for you to start them.
 
+## Settings
+
+The panel's ⚙ button changes settings for the repo of the space you're in, or
+for every repo. `docket settings` does the same from a shell:
+
+```bash
+docket settings                              # what applies here, and where each value comes from
+docket settings set review.rounds 2          # this repo (--repo DIR), or --everywhere
+docket settings unset review.rounds
+```
+
+Values set this way are kept in docket's database and override the config
+file. From weakest to strongest: default, file, everywhere, the file's
+`[repos."…"]` table, then this repo. A value is checked like the file before it
+is kept. Agent commands (`[agents.*]`) and `notify` stay in the file only.
+
 ## Config: `~/.config/docket/config.toml`
 
 All keys are optional. These are the defaults:

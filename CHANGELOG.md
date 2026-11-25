@@ -17,6 +17,8 @@ What changed for someone using the plugin. Dates are release dates.
 - `merge = "ask" | "checks" | "auto"` and `pr = true` for a GitHub pull request
   per task.
 - A `docket` layout with Files, Changes, Tasks and Proofs tabs.
+- Settings from the panel (⚙) or `docket settings`, per repo or everywhere.
+- The Captain button opens the captain as the space's first tab.
 
 ## v0.4.0 — 2026-11-25
 
