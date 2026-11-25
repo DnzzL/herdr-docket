@@ -1,0 +1,316 @@
+// Docket: the tasks panel. Every action goes through the docket CLI, on the
+// task's machine; this mod keeps no task state of its own.
+import { View, div } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
+import { exec, run, theme, machines, spaces, focused, terminals, agents, readTextFile, checking, window, props } from "herdr";
+
+const GROUPS = [
+  ["needs", "Needs you"],
+  ["running", "Running"],
+  ["queued", "Queued"],
+  ["todo", "To do"],
+  ["done", "Done"],
+];
+const DONE_SHOWN = 20;
+
+// A task's terminal as this window names it: remote ones carry their machine.
+const addr = (t, term) => (term ? (t.machine ? `${t.machine}/${term}` : term) : null);
+const base = (p) => (p ?? "").split("/").filter(Boolean).pop() ?? "";
+
+export default class Docket extends View {
+  init(_props, cx) {
+    this.tasks = [];        // every machine's tasks, each with .machine set
+    this.errors = {};       // machine name ("" here) → why its list failed
+    this.scope = "space";   // "space" | "all"
+    this.open = null;       // id of the task shown in detail, with its machine
+    this.proof = {};        // proof path → its Markdown
+    this.folded = { done: true };
+    this.busy = "";
+    this.message = "";
+    this.filter = InputState.new({ placeholder: "Filter tasks" });
+    this.filter.on("change", (_e, cx) => cx.notify());
+    this.feedback = InputState.new({ placeholder: "What should change?" });
+    this.form = null;
+    if (checking()) return;
+    this.refresh(cx);
+    cx.timer.every(3000, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
+  }
+
+  refresh(cx) {
+    cx.spawn(async (cx) => {
+      const where = [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
+      const lists = await Promise.all(where.map(async (on) => {
+        try {
+          const r = await exec("docket", ["ls", "--all", "--json"], { on, timeout: 10000 });
+          if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
+          delete this.errors[on ?? ""];
+          return JSON.parse(r.stdout).map((t) => ({ ...t, machine: on ?? "" }));
+        } catch (e) {
+          if (on === null) this.errors[""] = String(e.message ?? e);
+          else this.errors[on] = "docket not reachable there"; // likely not installed: quiet
+          return [];
+        }
+      }));
+      this.tasks = lists.flat();
+      const open = this.openTask();
+      if (open) this.loadProof(open, cx); // a new ready brings a new proof
+      cx.notify();
+    });
+  }
+
+  // docket <args> on the task's machine, then refresh.
+  act(cx, machine, args, done) {
+    this.busy = args[0];
+    this.message = "";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("docket", args, { on: machine || null, timeout: 60000 });
+        if (r.code !== 0) this.message = (r.stderr || r.stdout).trim().replace(/^docket: /, "");
+        else if (done) done();
+      } catch (e) {
+        this.message = String(e.message ?? e);
+      }
+      this.busy = "";
+      this.refresh(cx);
+    });
+  }
+
+  // Why the person must act, or null: docket's own reason, else the agent
+  // waits for a reply in its terminal.
+  needs(t) {
+    if (t.needs_you) return t.needs_you;
+    if (t.state !== "running" && t.state !== "review") return null;
+    const a = addr(t, t.state === "review" ? t.reviewer : t.terminal);
+    const ag = agents().find((x) => x.address === a);
+    if (ag?.status === "blocked") return "reply";
+    const term = terminals().find((x) => x.address === a);
+    const st = term?.status?.state ?? term?.status;
+    return st === "blocked" || st === "error" ? "reply" : null;
+  }
+
+  group(t) {
+    if (this.needs(t)) return "needs";
+    if (t.state === "running" || t.state === "review") return "running";
+    if (t.state === "queued") return "queued";
+    if (t.state === "todo") return "todo";
+    if (t.state === "done") return "done";
+    return null; // cancelled
+  }
+
+  space() {
+    const f = focused();
+    return f ? spaces().find((s) => s.id === f.space) : null;
+  }
+
+  shown() {
+    const q = this.filter.value().trim().toLowerCase();
+    const sp = this.scope === "space" ? this.space() : null;
+    return this.tasks.filter((t) => {
+      if (sp && ((sp.machine ?? "") !== t.machine || !(sp.folder === t.repo || sp.folder.startsWith(t.repo + "/")))) return false;
+      return !q || `${t.id} ${t.title} ${t.status}`.toLowerCase().includes(q);
+    });
+  }
+
+  render(cx) {
+    const t = theme();
+    const overlay = props()?.overlay;
+    const root = v_flex().id("docket").size_full().bg(t.surface).text_color(t.foreground).text_size(13)
+      .when(Boolean(overlay), (el) => el.w(420).h(620)); // an overlay sizes to its content: give the list room
+    const open = this.openTask();
+    if (open) return root.child(this.detail(open, t, cx));
+    if (this.form) return root.child(this.addForm(t, cx));
+    return root.child(this.header(t)).child(this.list(t));
+  }
+
+  chip(id, label, on, click, t) {
+    return div().id(id).px(10).py(4).rounded(7).cursor_pointer().text_size(12.5)
+      .bg(on ? t.selected : t.surface).text_color(on ? t.foreground : t.muted)
+      .hover((s) => s.bg(t.hover)).on_click(click).child(label);
+  }
+
+  button(id, label, primary, click, t) {
+    return h_flex().id(id).h(28).px(12).items_center().rounded(7).border_1().cursor_pointer()
+      .border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5)
+      .opacity(this.busy ? 0.5 : 1).hover((s) => s.opacity(0.85)).on_click(click).child(label);
+  }
+
+  header(t) {
+    const needs = this.tasks.filter((x) => this.needs(x)).length;
+    return v_flex().px(12).pt(12).pb(8).gap(8).border_b_1().border_color(t.border)
+      .child(h_flex().items_center().justify_between()
+        .child(h_flex().gap(8).items_center()
+          .child(div().text_size(15).font_semibold().child("Tasks"))
+          .when(needs > 0, (el) => el.child(div().px(7).rounded(9).bg(t.blocked).text_color(t.background).text_size(11.5).child(String(needs)))))
+        .child(this.button("dk-add", "+ Add", false, (_e, cx) => this.startForm(cx), t)))
+      .child(Input.new(this.filter).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5))
+      .child(h_flex().gap(4)
+        .child(this.chip("dk-space", "This space", this.scope === "space", (_e, cx) => { this.scope = "space"; cx.notify(); }, t))
+        .child(this.chip("dk-all", "All", this.scope === "all", (_e, cx) => { this.scope = "all"; cx.notify(); }, t)))
+      .when(Boolean(this.errors[""]), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`docket: ${this.errors[""]}`)));
+  }
+
+  list(t) {
+    const tasks = this.shown();
+    const body = v_flex().id("dk-list").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(12);
+    if (!tasks.length) {
+      return body.child(div().p(16).text_color(t.dim).child(this.scope === "space"
+        ? "No tasks in this space. + Add one, or ask the captain." : "No tasks yet."));
+    }
+    for (const [key, label] of GROUPS) {
+      let items = tasks.filter((x) => this.group(x) === key);
+      if (!items.length) continue;
+      if (key === "done") items = items.slice(-DONE_SHOWN).reverse();
+      const folded = this.folded[key];
+      body.child(h_flex().id(`dk-g-${key}`).px(6).pt(14).pb(4).gap(6).cursor_pointer().text_color(t.muted)
+        .on_click((_e, cx) => { this.folded[key] = !folded; cx.notify(); })
+        .child(div().w(10).child(folded ? "›" : "⌄")).child(label)
+        .child(div().text_color(t.dim).child(String(items.length))));
+      if (!folded) body.children(items.map((x) => this.row(x, t)));
+    }
+    return body;
+  }
+
+  dot(task, t) {
+    const n = this.needs(task);
+    const color = n ? t.blocked : task.state === "done" ? t.done : task.state === "running" || task.state === "review" ? t.working : t.dim;
+    return div().w(9).h(9).mt(5).rounded(5).flex_none().bg(color);
+  }
+
+  row(task, t) {
+    const n = this.needs(task);
+    const sub = [task.id, n ? { accept: "Ready to accept", failed: "Failed", reply: "Waits for your reply" }[n] : task.state === "review" ? "In review" : task.status, base(task.repo), task.machine]
+      .filter(Boolean).join(" · ");
+    return h_flex().id(`dk-r-${task.machine}-${task.id}`).px(8).py(7).gap(10).rounded(8).items_start().cursor_pointer()
+      .hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { this.open = { id: task.id, machine: task.machine }; this.message = ""; this.loadProof(task, cx); cx.notify(); })
+      .child(this.dot(task, t))
+      .child(v_flex().flex_1().min_w(0).gap(2)
+        .child(div().truncate().child(task.title))
+        .child(div().truncate().text_size(11.5).text_color(t.dim).child(sub)));
+  }
+
+  openTask() {
+    return this.open && this.tasks.find((x) => x.id === this.open.id && x.machine === this.open.machine);
+  }
+
+  proofKey(task) { return `${task.machine}:${task.proof}@${task.updated}`; }
+
+  loadProof(task, cx) {
+    const key = this.proofKey(task);
+    if (!task.proof || key in this.proof) return;
+    this.proof[key] = null;
+    cx.spawn(async (cx) => {
+      const text = await readTextFile(task.proof, { on: task.machine || null }).catch(() => null);
+      this.proof[key] = text ?? "_The proof file is gone._";
+      cx.notify();
+    });
+  }
+
+  detail(task, t, cx) {
+    const m = task.machine;
+    const term = addr(task, task.terminal);
+    const n = this.needs(task);
+    const section = (title) => div().pt(14).pb(4).text_size(11.5).text_color(t.dim).child(title);
+    const actions = h_flex().gap(6).flex_wrap();
+    if (task.state === "ready") {
+      actions.child(this.button("dk-accept", "Accept", true, (_e, cx) => this.act(cx, m, ["accept", task.id]), t));
+    }
+    if (task.state === "todo" || task.state === "failed") {
+      actions.child(this.button("dk-start", task.state === "failed" ? "Retry" : "Start", true, (_e, cx) => this.act(cx, m, ["start", task.id]), t));
+      actions.child(this.button("dk-next", "Start next", false, (_e, cx) => this.act(cx, m, ["start", task.id, "--next"]), t));
+    }
+    if (term) {
+      actions.child(this.button("dk-open", "Open conversation", false, () => run("terminal.keep", { terminal: term }), t));
+      actions.child(this.button("dk-park", "Hide", false, () => run("terminal.park", { terminal: term }), t));
+    }
+    if (!["done", "cancelled"].includes(task.state)) {
+      actions.child(this.button("dk-cancel", "Cancel", false, (_e, cx) => this.act(cx, m, ["cancel", task.id]), t));
+    }
+
+    const body = v_flex().id("dk-detail").flex_1().min_h(0).overflow_y_scrollbar().px(14).pb(16)
+      .child(h_flex().id("dk-back").pt(12).pb(6).gap(6).cursor_pointer().text_color(t.muted)
+        .on_click((_e, cx) => { this.open = null; cx.notify(); }).child("‹ Tasks"))
+      .child(div().text_size(15).font_semibold().child(task.title))
+      .child(div().pt(2).text_size(11.5).text_color(t.dim)
+        .child([task.id, task.state, base(task.repo), task.branch, task.machine].filter(Boolean).join(" · ")))
+      .when(Boolean(n), (el) => el.child(div().mt(8).px(9).py(6).rounded(7).bg(t.raised).text_color(t.blocked)
+        .child({ accept: "Ready: read the proof, then accept or send it back.", failed: `Failed: ${task.status}`, reply: "The agent waits for your reply: open the conversation." }[n])))
+      .child(div().pt(10).child(actions))
+      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(this.message)));
+
+    if (task.state === "ready") {
+      body.child(section("Send it back"))
+        .child(h_flex().gap(6)
+          .child(Input.new(this.feedback).flex_1().h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5))
+          .child(this.button("dk-reject", "Send back", false, (_e, cx) => {
+            const why = this.feedback.value().trim();
+            if (!why) { this.message = "Say what should change first."; cx.notify(); return; }
+            this.act(cx, m, ["reject", task.id, why], () => this.feedback.set_value(""));
+          }, t)));
+    }
+    if (task.status && !n) body.child(section("Now")).child(div().child(task.status));
+    if (task.findings?.length) {
+      body.child(section("Review findings")).children(task.findings.map((f, i) =>
+        h_flex().id(`dk-f-${i}`).gap(8).py(3).items_start()
+          .child(div().flex_none().w(56).text_size(11.5).text_color(f.level === "minor" ? t.dim : t.blocked).child(`r${f.round} ${f.level}`))
+          .child(div().flex_1().min_w(0).child(f.text))));
+    }
+    if (task.feedback?.length) {
+      body.child(section("Sent back")).children(task.feedback.map((f, i) => div().id(`dk-fb-${i}`).py(2).child(`• ${f}`)));
+    }
+    if (task.proof) {
+      body.child(section("Proof"))
+        .child(div().p(10).rounded(8).bg(t.background)
+          .child(TextView.markdown(`dk-proof-${task.id}`, this.proof[this.proofKey(task)] ?? "Loading…").selectable(true)));
+    }
+    if (task.prompt) {
+      body.child(section("Asked")).child(TextView.markdown(`dk-prompt-${task.id}`, task.prompt).selectable(true));
+    }
+    return body;
+  }
+
+  startForm(cx) {
+    const sp = this.space();
+    this.form = {
+      title: InputState.new({ placeholder: "What should be done?" }),
+      prompt: TextareaState.new({ placeholder: "Details for the agent (optional)" }),
+      start: "auto",
+      repo: sp?.folder ?? "",
+      machine: sp?.machine ?? "",
+    };
+    this.message = "";
+    this.form.title.focus();
+    cx.notify();
+  }
+
+  addForm(t, cx) {
+    const f = this.form;
+    const label = (s) => div().pt(12).pb(5).text_size(11.5).text_color(t.dim).child(s);
+    const submit = (_e, cx) => {
+      const title = f.title.value().trim();
+      if (!title) { this.message = "A title is needed."; cx.notify(); return; }
+      if (!f.repo) { this.message = "Focus a space whose folder is the repo first."; cx.notify(); return; }
+      const args = ["add", title, "--repo", f.repo, "--start", f.start];
+      const prompt = f.prompt.value().trim();
+      if (prompt) args.push("--prompt", prompt);
+      this.act(cx, f.machine, args, () => { this.form = null; });
+    };
+    return v_flex().id("dk-form").size_full().px(14).py(12)
+      .child(h_flex().justify_between().items_center()
+        .child(div().text_size(15).font_semibold().child("New task"))
+        .child(div().id("dk-form-close").cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.form = null; cx.notify(); }).child("Cancel")))
+      .child(div().pt(4).text_size(11.5).text_color(t.dim).child(f.repo ? `In ${f.repo}${f.machine ? ` on ${f.machine}` : ""}` : "No repo: focus a space first."))
+      .child(label("Title"))
+      .child(Input.new(f.title).h(32).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(13))
+      .child(label("Details"))
+      .child(div().h(140).p(8).rounded(8).border_1().border_color(t.input).bg(t.background)
+        .child(Textarea.new(f.prompt).w_full().h_full().text_size(12.5)))
+      .child(label("Start"))
+      .child(h_flex().gap(4).children([["auto", "Now"], ["next", "Next"], ["manual", "Later (to do)"]].map(([k, s]) =>
+        this.chip(`dk-s-${k}`, s, f.start === k, (_e, cx) => { f.start = k; cx.notify(); }, t))))
+      .when(Boolean(this.message), (el) => el.child(div().pt(10).text_size(12).text_color(t.blocked).child(this.message)))
+      .child(h_flex().pt(16).justify_end().child(this.button("dk-submit", "Add task", true, submit, t)));
+  }
+}
