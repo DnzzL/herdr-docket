@@ -196,6 +196,7 @@ must_fix = ["blocker", "major"]
 agent = "claude"
 model = "opus"
 effort = "high"
+rules = ""                         # what every reviewer checks too, e.g. "UI changes have before/after screenshots"
 
 [captain]
 agent = "claude"

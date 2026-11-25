@@ -106,7 +106,7 @@ func (t Task) Queue(next bool) (Task, error) {
 	if t.State != Todo && t.State != Failed {
 		return t, refuse(t, "start")
 	}
-	t.State = Queued
+	t.State, t.Status = Queued, "" // a failure's reason goes with it
 	if next {
 		t.Start = Next
 	} else {

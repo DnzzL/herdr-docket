@@ -35,7 +35,11 @@ func run(ctx context.Context, dir string, name string, args ...string) (string, 
 		if msg == "" {
 			msg = strings.TrimSpace(out.String())
 		}
-		return "", fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, msg)
+		line := name + " " + strings.Join(args, " ")
+		if len(line) > 80 { // an agent's whole brief can be in its arguments
+			line = line[:80] + "…"
+		}
+		return "", fmt.Errorf("%s: %v: %s", line, err, msg)
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -501,7 +505,15 @@ blocker: breaks or loses people's work, or unsafe. major: someone would hit it, 
 The worker must fix: %[3]s.
 Then end the review with: %[1]s verdict pass|fail
 `, a.Docket, t.Proof, strings.Join(a.Cfg.Review.MustFix, ", "))
+	if s := strings.TrimSpace(a.Cfg.Review.Rules); s != "" {
+		fmt.Fprintf(&b, "Also check: %s\n", s)
+	}
 	return b.String()
+}
+
+// RestartNote is what a worker still running is told when its task restarts.
+func RestartNote(t task.Task, cli string) string {
+	return fmt.Sprintf("docket restarted task %s. Carry on from where it stands; when done, write the proof and run: %s ready --proof .docket/proof.md", t.ID, cli)
 }
 
 // FixNote is what the worker is told after a review that sends it back.

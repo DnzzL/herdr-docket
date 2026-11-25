@@ -354,6 +354,9 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 		if t, err = a.Prepare(ctx, t); err != nil {
 			return t, err
 		}
+		if t.Terminal != "" { // a restart: its worker may still be there, with its context
+			return a.Tell(ctx, t, act.RestartNote(t, c.bin))
+		}
 		return a.StartWorker(ctx, t, "")
 	case from == task.Review && to == task.Running:
 		a.Kill(ctx, t.Reviewer)

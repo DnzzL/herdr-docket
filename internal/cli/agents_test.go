@@ -127,3 +127,13 @@ func TestWorkerIsAskedForScreenshotsOffProduction(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewRulesReachEveryReviewer(t *testing.T) {
+	e := newEnv(t)
+	e.ok(nil, "settings", "set", "review.rules", "Check every UI change has before and after screenshots.", "--everywhere")
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	if !strings.Contains(e.hcLog(), "Also check: Check every UI change has before and after screenshots.") {
+		t.Fatalf("reviewer brief lacks the rules:\n%s", e.hcLog())
+	}
+}

@@ -78,6 +78,7 @@ type Review struct {
 	Agent   string   `toml:"agent"`
 	Model   string   `toml:"model"`
 	Effort  string   `toml:"effort"`
+	Rules   string   `toml:"rules"` // what every reviewer checks besides the task
 }
 
 // Agent is how to start one harness interactively. "{model}" and "{effort}"

@@ -363,3 +363,37 @@ func TestAWorktreeAlreadyAtItsPathIsReused(t *testing.T) {
 		t.Fatalf("got %+v, want running in %s", again, old.Worktree)
 	}
 }
+
+func TestRestartingAFailedTaskTalksToItsLiveWorker(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto") // worker t1
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	tk := e.show(id) // reviewer t2
+	if err := os.WriteFile(filepath.Join(e.hc, "dead-"+tk.Reviewer), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.ok(nil, "tick")
+	e.wantState(id, "failed")
+	before := e.hcLog()
+	e.ok(nil, "start", id)
+	e.wantState(id, "running")
+	if st := e.show(id).Status; st != "" {
+		t.Errorf("the old failure still shows: %q", st)
+	}
+	log := strings.TrimPrefix(e.hcLog(), before)
+	if strings.Contains(log, "run --bg") || !strings.Contains(log, "send t1") {
+		t.Fatalf("restart should reach t1, not start a second worker:\n%s", log)
+	}
+}
+
+func TestAFailedCommandSaysWhatFailedBriefly(t *testing.T) {
+	e := newEnv(t)
+	if err := os.WriteFile(filepath.Join(e.hc, "fail-run"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.run(nil, "add", "--repo", e.repo, "x", "--start", "auto", "--prompt", strings.Repeat("long prompt ", 100))
+	tk := e.show("FP-1")
+	if tk.State != "failed" || len(tk.Status) > 300 || !strings.Contains(tk.Status, "no such program") {
+		t.Fatalf("%d chars: %s", len(tk.Status), tk.Status)
+	}
+}

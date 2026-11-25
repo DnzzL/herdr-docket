@@ -17,6 +17,9 @@ const DONE_SHOWN = 20;
 const addr = (t, term) => (term ? (t.machine ? `${t.machine}/${term}` : term) : null);
 const base = (p) => (p ?? "").split("/").filter(Boolean).pop() ?? "";
 
+// An error can quote a whole command: keep the panel readable.
+const short = (s) => (s.length > 240 ? s.slice(0, 240) + "…" : s);
+
 // Where a setting's value comes from, as each scope of the settings screen says it.
 // In a repo, anything the repo doesn't set comes from Everywhere.
 const SOURCE = {
@@ -210,11 +213,12 @@ export default class Docket extends View {
   // Text fields, made when the settings load (never during render).
   makeInput(key, value) {
     const TEXT = ["autopilot.every"];
-    const multi = ["autopilot.rules", "task.setup", "task.finish"].includes(key);
+    const multi = ["autopilot.rules", "review.rules", "task.setup", "task.finish"].includes(key);
     if (!multi && !TEXT.includes(key)) return null;
     const HINTS = {
       "task.setup": "e.g. devenv shell if present, else install packages; copy .env from the main folder",
       "task.finish": "e.g. run the linter and the tests; fix what they report",
+      "review.rules": "e.g. a UI change has before and after screenshots, taken off production",
       "autopilot.every": "60m",
     };
     const st = multi ? TextareaState.new({ value, placeholder: HINTS[key] ?? "" }) : InputState.new({ value, placeholder: HINTS[key] ?? "" });
@@ -297,7 +301,7 @@ export default class Docket extends View {
       .child(div().pt(6).text_size(11.5).text_color(t.dim).child(p.scope === "repo"
         ? "What you set here wins over Everywhere, for this repo only."
         : "Every repo, unless a repo sets its own. Agent commands and notifications stay in ~/.config/docket/config.toml."))
-      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(this.message)));
+      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(short(this.message))));
     if (!p.rows) return body.child(div().pt(12).text_color(t.dim).child("Loading…"));
     return body
       .child(section("Workers",
@@ -314,7 +318,8 @@ export default class Docket extends View {
             this.chip(`dk-p-mf-${l}`, l, set.includes(l), (_e, cx) =>
               this.setPref(cx, "review.must_fix", (set.includes(l) ? set.filter((x) => x !== l) : [...set, l]).join(",")), t)));
         })(), true),
-        setting(["review.agent", "review.model", "review.effort"], "Reviewer", "A stronger model here catches more.", role("review"))))
+        setting(["review.agent", "review.model", "review.effort"], "Reviewer", "A stronger model here catches more.", role("review")),
+        setting("review.rules", "Every review also checks", "Added to every reviewer's brief. Repo rules belong in its AGENTS.md or CLAUDE.md.", textarea("review.rules", 64))))
       .child(section("Merge",
         setting("merge", "Merge", "What happens when a task is ready.", chips("merge", [["ask", "Ask me"], ["checks", "After checks"], ["auto", "On its own"]])),
         setting("pr", "Pull request per task", "Pushed and opened at ready; Accept squash-merges it.", chips("pr", [["true", "On"], ["false", "Off"]]), true)))
@@ -426,7 +431,7 @@ export default class Docket extends View {
         .child(this.chip("dk-space", "This space", this.scope === "space", (_e, cx) => { this.scope = "space"; cx.notify(); }, t))
         .child(this.chip("dk-all", "All", this.scope === "all", (_e, cx) => { this.scope = "all"; cx.notify(); }, t)))
       .when(Boolean(this.pilotRow(t)), (el) => el.child(this.pilotRow(t)))
-      .when(Boolean(this.message) && !this.open && !this.form, (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.message)))
+      .when(Boolean(this.message) && !this.open && !this.form, (el) => el.child(div().text_size(12).text_color(t.blocked).child(short(this.message))))
       .when(Boolean(this.errors[""]), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`docket: ${this.errors[""]}`)));
   }
 
@@ -515,9 +520,9 @@ export default class Docket extends View {
       .child(div().pt(2).text_size(11.5).text_color(t.dim)
         .child([task.id, task.state, base(task.repo), task.branch, task.machine].filter(Boolean).join(" · ")))
       .when(Boolean(n), (el) => el.child(div().mt(8).px(9).py(6).rounded(7).bg(t.raised).text_color(t.blocked)
-        .child({ accept: "Ready: read the proof, then accept or send it back.", failed: `Failed: ${task.status}`, reply: "The agent waits for your reply: open the conversation." }[n])))
+        .child({ accept: "Ready: read the proof, then accept or send it back.", failed: `Failed: ${short(task.status)}`, reply: "The agent waits for your reply: open the conversation." }[n])))
       .child(div().pt(10).child(actions))
-      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(this.message)));
+      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(short(this.message))));
 
     if (task.state === "ready") {
       body.child(section("Send it back"))
@@ -611,7 +616,7 @@ export default class Docket extends View {
       .child(label("Review"))
       .child(h_flex().gap(4).children([["", "Default"], ["on", "On"], ["off", "Off"]].map(([k, s]) =>
         this.chip(`dk-rv-${k || "default"}`, s, f.review === k, (_e, cx) => { f.review = k; cx.notify(); }, t))))
-      .when(Boolean(this.message), (el) => el.child(div().pt(10).text_size(12).text_color(t.blocked).child(this.message)))
+      .when(Boolean(this.message), (el) => el.child(div().pt(10).text_size(12).text_color(t.blocked).child(short(this.message))))
       .child(h_flex().pt(16).justify_end().child(this.button("dk-submit", "Add task", true, submit, t)));
   }
 }
