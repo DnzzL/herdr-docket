@@ -318,6 +318,21 @@ func (a Act) Kill(ctx context.Context, addr string) {
 	}
 }
 
+// Discard removes a cancelled task's worktree, and its branch when nothing on
+// it is unmerged. Uncommitted work keeps the worktree: the error says where.
+func (a Act) Discard(ctx context.Context, t task.Task) error {
+	if t.Branch == "" {
+		return nil // worked in place or never started
+	}
+	if _, err := os.Stat(t.Worktree); err == nil {
+		if _, err := git(ctx, t.Repo, "worktree", "remove", t.Worktree); err != nil {
+			return fmt.Errorf("kept %s, it has uncommitted changes: %v", t.Worktree, err)
+		}
+	}
+	git(ctx, t.Repo, "branch", "-d", t.Branch) //nolint:errcheck // -d keeps a branch with unmerged commits
+	return nil
+}
+
 // Publish pushes the task's branch and opens its pull request the first time.
 func (a Act) Publish(ctx context.Context, t task.Task) (task.Task, error) {
 	if !a.Cfg.PR || t.Branch == "" {

@@ -300,3 +300,40 @@ func TestDocketsOwnTerminalIsStartedOnceForAgents(t *testing.T) {
 		t.Fatalf("worker not its child:\n%s", log)
 	}
 }
+
+func TestCancelRemovesACleanWorktreeAndKeepsUnmergedWork(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	idle := e.show(e.add("idle", "--start", "auto"))
+	worked := e.show(e.add("worked", "--start", "auto"))
+	e.commit(worked.Worktree, "a.txt", "work")
+	dirty := e.show(e.add("dirty", "--start", "auto"))
+	if err := os.WriteFile(filepath.Join(dirty.Worktree, "b.txt"), []byte("wip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	e.ok(nil, "cancel", idle.ID)
+	if _, err := os.Stat(idle.Worktree); !os.IsNotExist(err) {
+		t.Errorf("idle worktree kept: %v", err)
+	}
+	if got := e.git(e.repo, "branch", "--list", idle.Branch); got != "" {
+		t.Errorf("idle branch kept: %q", got)
+	}
+
+	e.ok(nil, "cancel", worked.ID) // its commits stay on its branch
+	if _, err := os.Stat(worked.Worktree); !os.IsNotExist(err) {
+		t.Errorf("worked worktree kept: %v", err)
+	}
+	if got := e.git(e.repo, "branch", "--list", worked.Branch); got == "" {
+		t.Errorf("unmerged branch %s deleted", worked.Branch)
+	}
+
+	_, warn, code := e.run(nil, "cancel", dirty.ID) // uncommitted work: nothing removed
+	if code != 0 || !strings.Contains(warn, dirty.Worktree) {
+		t.Errorf("dirty cancel: exit %d, warning %q", code, warn)
+	}
+	if _, err := os.Stat(filepath.Join(dirty.Worktree, "b.txt")); err != nil {
+		t.Errorf("uncommitted work lost: %v", err)
+	}
+	e.wantState(dirty.ID, "cancelled")
+}

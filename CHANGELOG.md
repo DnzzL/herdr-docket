@@ -16,8 +16,11 @@ What changed for someone using the plugin. Dates are release dates.
   on a schedule and when a task becomes ready, done or failed.
 - `merge = "ask" | "checks" | "auto"` and `pr = true` for a GitHub pull request
   per task.
-- A `docket` layout with Files, Changes, Tasks and Proofs tabs.
-- Settings from the panel (⚙) or `docket settings`, per repo or everywhere.
+- A `docket` layout with Files, Changes, Tasks, Proofs and Automations tabs.
+- Settings from the panel (⚙) or `docket settings`: everywhere, or overridden
+  per repo. Choosing an agent without a model uses that agent's own default.
+- `docket cancel` removes the task's worktree, and its branch when nothing on
+  it is unmerged.
 - The Captain button opens the captain as the space's first tab.
 - Mistral Vibe as an agent, a reasoning effort per role and per task, and
   agent and model lists in the panel.

@@ -95,3 +95,25 @@ func TestNotifyTellsThePerson(t *testing.T) {
 		t.Fatalf("notified: %q", e.read("notified"))
 	}
 }
+
+func TestAnotherAgentDropsTheDefaultModel(t *testing.T) {
+	e := newEnv(t)
+	e.ok(nil, "settings", "set", "worker.agent", "pi", "--everywhere") // the default model, sonnet, is claude's
+	e.add("a", "--start", "auto")
+	if !strings.Contains(e.hcLog(), "DOCKET_BIN=/opt/docket pi --thinking medium You work on docket task FP-1") {
+		t.Fatalf("pi from settings:\n%s", e.hcLog())
+	}
+	e.config("[review]\nagent = \"codex\"\n[repos.\"" + e.repo + "\"]\nworker.agent = \"vibe\"\n") // same in the file
+	e.ok(nil, "settings", "unset", "worker.agent", "--everywhere")
+	if s := e.settings("--repo", e.repo); s["worker.model"].Value != "" {
+		t.Fatalf("the repo table's agent kept sonnet: %+v", s["worker.model"])
+	}
+	if s := e.settings("--everywhere"); s["review.model"].Value != "" || s["worker.model"].Value != "sonnet" {
+		t.Fatalf("models: review %+v, worker %+v", s["review.model"], s["worker.model"])
+	}
+	e.ok(nil, "settings", "set", "review.agent", "claude", "--everywhere")
+	e.ok(nil, "settings", "set", "review.model", "haiku", "--everywhere") // a model set with it stays
+	if s := e.settings("--everywhere"); s["review.model"].Value != "haiku" {
+		t.Fatalf("review model: %+v", s["review.model"])
+	}
+}

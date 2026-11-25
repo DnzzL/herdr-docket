@@ -137,6 +137,7 @@ func Load(path, home string) (Config, error) {
 			return c, fmt.Errorf("config %s: unknown keys %s", path, strings.Join(bad, ", "))
 		}
 	}
+	c.dropModels(func(k string) bool { return md.IsDefined(strings.Split(k, ".")...) })
 	c.md = md
 	c.Worktrees = Expand(c.Worktrees, home)
 	repos := map[string]toml.Primitive{}
@@ -160,6 +161,11 @@ func (c Config) For(repo string) (Config, error) {
 		if err := c.md.PrimitiveDecode(p, &out); err != nil {
 			return c, fmt.Errorf("config repos.%q: %v", repo, err)
 		}
+		var m map[string]any
+		if err := c.md.PrimitiveDecode(p, &m); err != nil {
+			return c, fmt.Errorf("config repos.%q: %v", repo, err)
+		}
+		out.dropModels(func(k string) bool { return defined(m, strings.Split(k, ".")) })
 	}
 	if err := out.apply(over); err != nil {
 		return c, fmt.Errorf("settings for %s: %v", repo, err)

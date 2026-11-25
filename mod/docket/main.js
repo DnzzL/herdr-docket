@@ -17,6 +17,14 @@ const DONE_SHOWN = 20;
 const addr = (t, term) => (term ? (t.machine ? `${t.machine}/${term}` : term) : null);
 const base = (p) => (p ?? "").split("/").filter(Boolean).pop() ?? "";
 
+// Where a setting's value comes from, as each scope of the settings screen says it.
+// In a repo, anything the repo doesn't set comes from Everywhere.
+const SOURCE = {
+  everywhere: { everywhere: "Set here", file: "From config.toml" },
+  repo: { repo: "Set for this repo", "file (repo)": "This repo, in config.toml", other: "From Everywhere" },
+};
+const STRONGEST = ["repo", "file (repo)", "everywhere", "file", "default"];
+
 export default class Docket extends View {
   init(_props, cx) {
     this.tasks = [];        // every machine's tasks, each with .machine set
@@ -262,11 +270,11 @@ export default class Docket extends View {
     const setting = (keys, label, about, control, inline) => {
       const ks = [].concat(keys);
       const mine = ks.filter((k) => rowOf(k)?.source === scopeSource);
-      const src = rowOf(ks[0])?.source ?? "";
+      const src = STRONGEST.find((x) => ks.some((k) => rowOf(k)?.source === x)) ?? "default";
       const head = v_flex().flex_1().min_w(0).gap(2)
         .child(h_flex().gap(8).items_center()
           .child(div().text_size(13).font_medium().child(label))
-          .child(div().text_size(11).text_color(t.dim).child(src === "default" ? "" : src))
+          .child(div().text_size(11).text_color(mine.length ? t.accent : t.dim).child(SOURCE[p.scope][src] ?? SOURCE[p.scope].other ?? ""))
           .when(mine.length > 0, (el) => el.child(div().id(`dk-p-reset-${ks[0]}`).text_size(11).text_color(t.accent).cursor_pointer()
             .on_click((_e, cx) => mine.forEach((k) => this.resetPref(cx, k))).child("Reset"))))
         .when(Boolean(about), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(about)));
@@ -282,10 +290,13 @@ export default class Docket extends View {
       .child(h_flex().id("dk-prefs-back").pt(12).pb(6).cursor_pointer().text_color(t.muted)
         .on_click((_e, cx) => { this.prefs = null; cx.notify(); }).child("‹ Tasks"))
       .child(div().text_size(15).font_semibold().child("Settings"))
-      .child(h_flex().gap(4).pt(8)
-        .when(Boolean(p.repo), (el) => el.child(this.chip("dk-ps-repo", `This repo (${p.repo.split("/").pop()})`, p.scope === "repo", (_e, cx) => this.openPrefs(cx, "repo"), t)))
-        .child(this.chip("dk-ps-all", "Everywhere", p.scope === "everywhere", (_e, cx) => this.openPrefs(cx, "everywhere"), t)))
-      .child(div().pt(6).text_size(11.5).text_color(t.dim).child("For tasks added from now on. Agent commands and notifications stay in ~/.config/docket/config.toml."))
+      .child(h_flex().gap(6).pt(8).items_center()
+        .child(this.small("Applies to", t))
+        .child(this.chip("dk-ps-all", "Everywhere", p.scope === "everywhere", (_e, cx) => this.openPrefs(cx, "everywhere"), t))
+        .when(Boolean(p.repo), (el) => el.child(this.chip("dk-ps-repo", `Only ${p.repo.split("/").pop()}`, p.scope === "repo", (_e, cx) => this.openPrefs(cx, "repo"), t))))
+      .child(div().pt(6).text_size(11.5).text_color(t.dim).child(p.scope === "repo"
+        ? "What you set here wins over Everywhere, for this repo only."
+        : "Every repo, unless a repo sets its own. Agent commands and notifications stay in ~/.config/docket/config.toml."))
       .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(this.message)));
     if (!p.rows) return body.child(div().pt(12).text_color(t.dim).child("Loading…"));
     return body
@@ -408,7 +419,7 @@ export default class Docket extends View {
           .child(div().text_size(15).font_semibold().child("Tasks"))
           .when(needs > 0, (el) => el.child(div().px(7).rounded(9).bg(t.blocked).text_color(t.background).text_size(11.5).child(String(needs)))))
         .child(h_flex().gap(6)
-          .child(this.button("dk-prefs", "⚙", false, (_e, cx) => this.openPrefs(cx, this.space()?.folder ? "repo" : "everywhere"), t))
+          .child(this.button("dk-prefs", "⚙", false, (_e, cx) => this.openPrefs(cx, "everywhere"), t))
           .child(this.button("dk-add", "+ Add", false, (_e, cx) => this.startForm(cx), t))))
       .child(Input.new(this.filter).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5))
       .child(h_flex().gap(4)

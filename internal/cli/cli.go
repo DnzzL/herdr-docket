@@ -374,6 +374,9 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 	case to == task.Cancelled:
 		a.Kill(ctx, t.Reviewer)
 		a.Kill(ctx, t.Terminal)
+		if err := a.Discard(ctx, t); err != nil {
+			fmt.Fprintf(c.warn, "docket: %s: %v\n", t.ID, err)
+		}
 	case to == task.Failed:
 		a.Kill(ctx, t.Reviewer)
 		c.notify(ctx, a, t, "failed: "+t.Status)

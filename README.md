@@ -36,12 +36,13 @@ running/review ──agent ended (tick)──▶ failed ──start──▶ que
 go install github.com/DnzzL/herdr-docket/cmd/docket@latest   # or: go build -o ~/.local/bin/docket ./cmd/docket
 for m in docket docket-artifacts docket-tabs; do ln -s "$PWD/mod/$m" ~/.config/herdr-app/mods/$m; done
 ln -s "$PWD/layouts/docket.json" ~/.config/herdr-app/layouts/docket.json
-herdr-app do layout.switch '{"name":"docket"}'   # Files · Changes · Tasks · Proofs on the right
+herdr-app do layout.switch '{"name":"docket"}'   # Files · Changes · Tasks · Proofs · Automations on the right
 ```
 
-The `docket` layout is herdr's `main` with a right-hand panel and four tabs:
-Files, Changes, Tasks and Proofs. Proofs lists every task's proof, newest
-first. Instead of the layout, you can open `docket` and `docket-artifacts`
+The `docket` layout is herdr's `main` with a right-hand panel and five tabs:
+Files, Changes, Tasks, Proofs and Automations. Proofs lists every task's
+proof, newest first. Automations is the `automations` mod from
+herdr-automations, for prompts on a cron; its tab stays empty without it. Instead of the layout, you can open `docket` and `docket-artifacts`
 from the command palette.
 
 Each machine that runs tasks needs `docket` on its PATH, `hc` and `git`.
@@ -59,7 +60,7 @@ docket show FP-12               # state, status, findings, proof
 docket accept FP-12             # fast-forward the base branch, remove the worktree
 docket reject FP-12 "also handle the empty list"
 docket start FP-13 --next       # a todo or failed task, ahead of the queue
-docket cancel FP-14             # stops its agents, keeps its worktree and branch
+docket cancel FP-14             # stops its agents, removes its worktree (kept if it has uncommitted changes)
 ```
 
 Or ask the captain. The panel's Captain button opens it as the space's first
@@ -152,8 +153,10 @@ the goal is met. Ideas on a schedule work the same way: a direction like
 
 ## Settings
 
-The panel's ⚙ button changes settings for the repo of the space you're in, or
-for every repo. `docket settings` does the same from a shell:
+The panel's ⚙ button opens the settings for every repo. "Only <repo>" switches
+to the repo of the space you're in: each setting there says whether it comes
+from Everywhere or is set for this repo, with Reset. `docket settings` does the
+same from a shell:
 
 ```bash
 docket settings                              # what applies here, and where each value comes from
@@ -178,7 +181,8 @@ merge = "ask"                      # ask | checks (needs pr) | auto
 
 [worker]                           # the right model for the job keeps costs down
 agent = "claude"
-model = "sonnet"                   # empty: the agent's own default
+model = "sonnet"                   # empty: the agent's own default. Setting an agent
+                                   # without a model also means the agent's own default
 effort = "medium"                  # low | medium | high | xhigh | max, for agents with {effort}
 
 [task]                             # added to every worker's brief
@@ -229,14 +233,15 @@ review.rounds = 2
 ## Known gaps
 
 - Clicks in the panels are not covered by tests. Their rendering was checked
-  by hand, and every button calls a `docket` command that is tested.
+  by hand, and every button calls a `docket` command that is tested. The
+  layout's Automations tab was not opened.
 - Neither a real AI reviewer, a real GitHub pull request nor a real autopilot
   wake has run yet. Each was checked against a fake `hc` and `gh`.
 - Images referenced relatively from a proof may not render in the panel.
-- A cancelled task keeps its worktree and branch, and nothing cleans them up.
-- Resetting the database restarts task ids. A new task can then collide with
-  a worktree left by an old one with the same id, and it fails with git's
-  "already exists" error.
+- A cancelled task with unmerged commits keeps its branch, and a failed task
+  keeps its worktree until it is cancelled. Resetting the database restarts
+  task ids: a new task with an old one's id and title reuses that kept branch.
+- The settings screen on Everywhere doesn't say which repos set their own.
 - Only `claude` has run end to end. `pi` started and received its brief, but
   its only provider was out of quota.
 
