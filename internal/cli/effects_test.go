@@ -68,7 +68,7 @@ func TestWorkerStartsInItsOwnWorktreeWithItsBrief(t *testing.T) {
 	}
 	log := e.hcLog()
 	for _, want := range []string{
-		"run --bg --json --no-parent --no-notify --name fp-1 --cwd " + tk.Worktree,
+		"run --bg --json --no-notify --parent docket --outlive-parent --name fp-1 --cwd " + tk.Worktree,
 		"--label docket.task=FP-1 --label docket.role=worker -- env DOCKET_ROLE=worker DOCKET_TASK=FP-1 DOCKET_DB=" + e.db,
 		"claude You work on docket task FP-1: Cache the lists", // no model: no --model flag
 		"Use a 5 min TTL",
@@ -284,5 +284,19 @@ func TestPROpensOnReadyAndMergesOnAccept(t *testing.T) {
 	}
 	if b := e.git(e.repo, "branch", "--list", "docket/fp-1"); b != "" {
 		t.Errorf("local branch still there")
+	}
+}
+
+func TestDocketsOwnTerminalIsStartedOnceForAgents(t *testing.T) {
+	e := newEnv(t)
+	os.WriteFile(filepath.Join(e.hc, "gone-docket"), nil, 0o644) // not running yet
+	e.add("x", "--start", "auto")
+	log := e.hcLog()
+	if !strings.Contains(log, "run --bg --json --keep --no-parent --no-notify --name docket -- env DOCKET_DB=") ||
+		!strings.Contains(log, "sh -c while :; do '/opt/docket' tick; sleep 60; done") {
+		t.Fatalf("docket's terminal not started:\n%s", log)
+	}
+	if !strings.Contains(log, "--parent docket --outlive-parent --name fp-1") {
+		t.Fatalf("worker not its child:\n%s", log)
 	}
 }

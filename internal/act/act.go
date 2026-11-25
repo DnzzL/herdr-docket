@@ -131,7 +131,11 @@ func (a Act) launch(ctx context.Context, cwd, name, role string, extra []string,
 	if err != nil {
 		return "", err
 	}
-	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify", "--name", name, "--cwd", cwd}
+	home, err := a.home(ctx)
+	if err != nil {
+		return "", err
+	}
+	args := []string{"run", "--bg", "--json", "--no-notify", "--parent", home, "--outlive-parent", "--name", name, "--cwd", cwd}
 	for _, l := range append(labels, "docket.role="+role) {
 		args = append(args, "--label", l)
 	}
@@ -150,6 +154,27 @@ func (a Act) launch(ctx context.Context, cwd, name, role string, extra []string,
 	}
 	return r.Address, nil
 }
+
+// Home is the name of docket's own terminal on this machine: a loop running
+// docket tick every minute, kept by herdr-core. Agents are its children,
+// because herdr-app only gives a pane to a terminal that has a parent.
+const Home = "docket"
+
+// home starts docket's own terminal unless it runs, and returns its name.
+func (a Act) home(ctx context.Context) (string, error) {
+	alive, err := a.Alive(ctx, Home)
+	if err != nil || alive {
+		return Home, err
+	}
+	loop := fmt.Sprintf("while :; do %s tick; sleep 60; done", shellQuote(a.Docket))
+	args := []string{"run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", Home, "--", "env"}
+	args = append(args, a.Env...)
+	args = append(args, "sh", "-c", loop)
+	_, err = run(ctx, "", "hc", args...)
+	return Home, err
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func (a Act) launchFor(ctx context.Context, t task.Task, role, name, agent, model, brief string) (string, error) {
 	return a.launch(ctx, t.Worktree, name, role, []string{"DOCKET_TASK=" + t.ID},

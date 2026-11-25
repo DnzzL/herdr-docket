@@ -2,7 +2,7 @@
 // task's machine; this mod keeps no task state of its own.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
-import { exec, run, theme, machines, spaces, focused, terminals, agents, readTextFile, checking, window, props } from "herdr";
+import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props } from "herdr";
 
 const GROUPS = [
   ["needs", "Needs you"],
@@ -84,14 +84,7 @@ export default class Docket extends View {
         .child(this.chip("dk-pilot", p.on ? "● Autopilot on" : "○ Autopilot off", p.on,
           (_e, cx) => this.act(cx, p.machine, args(p.on ? "off" : "on")), t))
         .child(div().flex_1())
-        .child(this.button("dk-captain", "Captain", false, (_e, cx) => {
-          cx.spawn(async (cx) => {
-            const r = await exec("docket", ["captain", "--repo", p.repo], { on: p.machine || null, timeout: 60000 }).catch((e) => ({ code: 1, stderr: String(e) }));
-            if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
-            const a = r.stdout.trim();
-            run("terminal.keep", { terminal: p.machine ? `${p.machine}/${a}` : a });
-          });
-        }, t)));
+        .child(this.button("dk-captain", "Captain", false, (_e, cx) => this.openCaptain(cx, p), t)));
     if (!p.on) return row;
     return row
       .child(h_flex().gap(6)
@@ -99,6 +92,26 @@ export default class Docket extends View {
         .child(this.button("dk-dir", "Set", false, (_e, cx) => this.act(cx, p.machine, ["autopilot", "on", "--repo", p.repo, "--direction", this.direction.value().trim() || " "]), t)))
       .child(div().text_size(11.5).text_color(t.dim).truncate()
         .child([`every ${p.every}`, p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")));
+  }
+
+  // The captain's own tab: first in the space, named Captain, reused once it
+  // exists. docket starts the captain when none runs.
+  openCaptain(cx, p) {
+    cx.spawn(async (cx) => {
+      const r = await exec("docket", ["captain", "--repo", p.repo], { on: p.machine || null, timeout: 60000 })
+        .catch((e) => ({ code: 1, stderr: String(e) }));
+      if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
+      const term = p.machine ? `${p.machine}/${r.stdout.trim()}` : r.stdout.trim();
+      if (panes().some((x) => x.terminal === term)) { run("pane.focus", { terminal: term }); return; }
+      run("terminal.keep", { terminal: term, place: "tab" });
+      const settle = (tries) => cx.timer.after(250, () => {
+        const pane = panes().find((x) => x.terminal === term);
+        if (!pane) { if (tries > 0) settle(tries - 1); return; }
+        run("tab.rename", { id: pane.tab, name: "Captain" });
+        run("tab.move", { id: pane.tab, index: 1 });
+      });
+      settle(12);
+    });
   }
 
   tick() {

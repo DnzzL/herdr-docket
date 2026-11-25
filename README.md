@@ -62,8 +62,9 @@ docket start FP-13 --next       # a todo or failed task, ahead of the queue
 docket cancel FP-14             # stops its agents, keeps its worktree and branch
 ```
 
-Or ask the captain: `docket captain` (the panel's Captain button) starts the
-repo's captain once and prints its terminal. The captain turns what you ask
+Or ask the captain. The panel's Captain button opens it as the space's first
+tab, named Captain, and starts it if none runs. `docket captain` does the same
+from a shell and prints its terminal. The captain turns what you ask
 for into tasks and never writes code itself.
 
 What workers and reviewers call (docket sets `DOCKET_TASK` and `DOCKET_ROLE`
@@ -83,8 +84,10 @@ state, `64` means bad usage.
 
 ## Keep it moving: `tick`
 
-`docket tick` runs every minute on each machine while the Tasks panel is open
-in herdr-app. Each run, it:
+`docket tick` runs every minute in docket's own terminal, `docket`. docket
+starts it the first time it starts an agent, and herdr-core keeps it running.
+Agents are its children: herdr-app only gives a pane (Open conversation, the
+Captain tab) to a terminal that has a parent. Each run, `tick`:
 
 - fails tasks whose agent has ended, and starts queued tasks in free slots;
 - merges ready tasks whose pull request checks passed, when `merge = "checks"`,
@@ -92,11 +95,6 @@ in herdr-app. Each run, it:
 - wakes the captain of each repo whose autopilot is on.
 
 When herdr-core can't be asked, `tick` reports an error and changes nothing.
-To run it without herdr-app open:
-
-```bash
-hc run --bg --keep --no-parent --name docket-tick -- sh -c 'while :; do docket tick; sleep 60; done'
-```
 
 ## Merge: ask, checks or auto
 
@@ -188,8 +186,6 @@ review.rounds = 2
 
 - Clicks in the panels are not covered by tests. Their rendering was checked
   by hand, and every button calls a `docket` command that is tested.
-- Autopilot and `tick` run only while herdr-app has a Tasks panel open, unless
-  `tick` is started in a kept terminal.
 - Neither a real AI reviewer, a real GitHub pull request nor a real autopilot
   wake has run yet. Each was checked against a fake `hc` and `gh`.
 - Images referenced relatively from a proof may not render in the panel.
