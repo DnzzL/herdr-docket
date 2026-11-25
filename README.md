@@ -9,7 +9,10 @@ herdr-app shows everything, and any conversation is one click away.
 
 A task's Changes list each file against the base branch, folded, with
 lockfiles marked generated. After a fix round, "Since last review" shows only
-what the worker changed since the previous ready.
+what the worker changed since the previous ready. When a change spans several files, the
+worker also draws its shape (`.docket/shape.md`: a call, component or file
+tree, as a diff), shown folded above Changes; the reviewer checks it against
+the diff.
 
 ```text
 todo ──start──▶ queued ──free slot──▶ running ──ready──▶ review ──pass──▶ ready ──accept──▶ done

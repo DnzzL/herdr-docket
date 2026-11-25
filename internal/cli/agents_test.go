@@ -137,3 +137,15 @@ func TestReviewRulesReachEveryReviewer(t *testing.T) {
 		t.Fatalf("reviewer brief lacks the rules:\n%s", e.hcLog())
 	}
 }
+
+func TestWorkerDrawsTheShapeAndReviewerChecksIt(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	if !strings.Contains(e.hcLog(), "write .docket/shape.md") {
+		t.Errorf("worker brief lacks the shape")
+	}
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	if !strings.Contains(e.hcLog(), "shape.md") || !strings.Contains(e.hcLog(), "matches the diff") {
+		t.Errorf("reviewer brief doesn't check the shape:\n%s", e.hcLog())
+	}
+}

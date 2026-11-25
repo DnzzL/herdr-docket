@@ -473,7 +473,8 @@ Report with docket (already set up for you):
 - If something blocks you or the task is unclear: set your status to why, ask in this chat and wait.
 - Run the project's checks before you say you're done.
 - If you change what people see: screenshot it before and after, from a local or preview run, never production, and put both in the proof. If you can't, say why under "Not proven".%[2]s
-- When done, write .docket/proof.md in your folder, in Markdown: what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked. Then run: %[1]s ready --proof .docket/proof.md
+- When done, write .docket/proof.md in your folder, in Markdown: what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked.
+- If the change spans several files or changes a structure, also write .docket/shape.md: the smallest view of its shape, in a few lines of fenced text, diff or tsx blocks (no Mermaid, no HTML). A call tree, a component tree or a file tree, as a diff when the shape already existed; one short sentence before each block, lines under 50 characters (it is read in a narrow panel). Then run: %[1]s ready --proof .docket/proof.md
 `, a.Docket, a.prStep())
 	if s := strings.TrimSpace(a.Cfg.Task.Setup); s != "" {
 		fmt.Fprintf(&b, "\nBefore the work: %s\n", s)
@@ -511,6 +512,7 @@ func (a Act) reviewerBrief(t task.Task) string {
 Report what the change broke, left undone or added beyond the task, each with its proof, one command per finding:
   %[1]s finding blocker|major|minor "<what, where, why>"
 blocker: breaks or loses people's work, or unsafe. major: someone would hit it, or a claim in the proof is false. minor: rarely hit, or style.
+If .docket/shape.md sits next to the proof, check it matches the diff: a shape that misstates the change is major.
 The worker must fix: %[3]s.
 Then end the review with: %[1]s verdict pass|fail
 `, a.Docket, t.Proof, strings.Join(a.Cfg.Review.MustFix, ", "))

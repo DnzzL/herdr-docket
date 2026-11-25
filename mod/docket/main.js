@@ -40,6 +40,8 @@ export default class Docket extends View {
     this.scope = "space";   // "space" | "all"
     this.open = null;       // id of the task shown in detail, with its machine
     this.proof = {};        // proof path → its Markdown
+    this.shape = {};        // proof path → the change's shape (.docket/shape.md), or null
+    this.shapeOpen = false;
     this.diff = {};         // diff key → { files: [{ path, add, del }], lines: { path → lines }, all: { path → true } }
     this.since = "all";     // the diff shown: "all" since the base, or "last" since the last review
     this.folded = { done: true };
@@ -498,8 +500,11 @@ export default class Docket extends View {
     if (!task.proof || key in this.proof) return;
     this.proof[key] = null;
     cx.spawn(async (cx) => {
-      const text = await readTextFile(task.proof, { on: task.machine || null }).catch(() => null);
+      const on = { on: task.machine || null };
+      const [text, shape] = await Promise.all([readTextFile(task.proof, on).catch(() => null),
+        readTextFile(task.proof.replace(/[^/]*$/, "shape.md"), on).catch(() => null)]);
       this.proof[key] = text ?? "_The proof file is gone._";
+      this.shape[key] = shape;
       cx.notify();
     });
   }
@@ -644,6 +649,14 @@ export default class Docket extends View {
       body.child(section("Proof"))
         .child(div().p(10).rounded(8).bg(t.background)
           .child(TextView.markdown(`dk-proof-${task.id}`, this.proof[this.proofKey(task)] ?? "Loading…").selectable(true)));
+    }
+    const shape = this.shape[this.proofKey(task)];
+    if (shape) {
+      body.child(h_flex().id("dk-shape").pt(14).pb(4).gap(6).cursor_pointer().text_size(11.5).text_color(t.dim)
+        .on_click((_e, cx) => { this.shapeOpen = !this.shapeOpen; cx.notify(); })
+        .child(div().w(10).child(this.shapeOpen ? "⌄" : "›")).child("Shape"));
+      if (this.shapeOpen) body.child(div().p(10).rounded(8).bg(t.background)
+        .child(TextView.markdown(`dk-shape-${task.id}`, shape).selectable(true)));
     }
     if (task.branch && task.base) body.child(section("Changes")).child(this.changes(task, t, cx));
     if (task.prompt) {

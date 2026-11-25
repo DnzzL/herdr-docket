@@ -22,6 +22,8 @@ What changed for someone using the plugin. Dates are release dates.
 - A task's Changes in the panel, everything or since the last review, and a
   link to its pull request. Ready tasks are a green group of their own; red
   is only for failed or waiting tasks.
+- A change's shape (`.docket/shape.md`), drawn by the worker and checked by
+  the reviewer, folded in the task's view.
 - `review.rules`: what every reviewer checks besides the task, in Settings.
 - Restarting a failed task talks to its worker when it still runs, instead of
   failing on "name taken". Errors no longer quote a worker's whole brief.
