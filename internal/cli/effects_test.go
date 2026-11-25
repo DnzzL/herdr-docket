@@ -236,3 +236,53 @@ func TestTickLeavesTasksAloneWhenHCFails(t *testing.T) {
 	e.ok(nil, "tick")
 	e.wantState(id, "failed")
 }
+
+func TestPROpensOnReadyAndMergesOnAccept(t *testing.T) {
+	e := newEnv(t)
+	e.config("pr = true\n")
+	e.gitRepo()
+	origin := filepath.Join(e.dir, "origin.git")
+	e.git(e.dir, "init", "-q", "--bare", origin)
+	e.git(e.repo, "remote", "add", "origin", origin)
+	e.git(e.repo, "push", "-q", "origin", "main")
+
+	id := e.add("Cache the lists", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "v1")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+
+	tk = e.show(id)
+	if tk.PR != "https://github.com/acme/portal/pull/7" {
+		t.Fatalf("pr %q", tk.PR)
+	}
+	if got := e.git(origin, "rev-parse", "docket/fp-1"); got != e.git(tk.Worktree, "rev-parse", "HEAD") {
+		t.Fatalf("branch not pushed: origin has %s", got)
+	}
+	gh := e.read("hc/gh.log")
+	if !strings.Contains(gh, "pr create --base main --head docket/fp-1 --title FP-1: Cache the lists --body-file "+tk.Proof) {
+		t.Fatalf("gh calls:\n%s", gh)
+	}
+
+	// sent back and ready again: the same pull request gets the new commit
+	e.ok(nil, "reject", id, "more")
+	e.commit(tk.Worktree, "feature.txt", "v2")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	if n := strings.Count(e.read("hc/gh.log"), "pr create"); n != 1 {
+		t.Fatalf("%d pull requests opened, want 1", n)
+	}
+	if got := e.git(origin, "rev-parse", "docket/fp-1"); got != e.git(tk.Worktree, "rev-parse", "HEAD") {
+		t.Fatalf("second push missing")
+	}
+
+	e.ok(nil, "accept", id)
+	e.wantState(id, "done")
+	if !strings.Contains(e.read("hc/gh.log"), "pr merge https://github.com/acme/portal/pull/7 --squash") {
+		t.Fatalf("not merged on GitHub:\n%s", e.read("hc/gh.log"))
+	}
+	if _, err := os.Stat(tk.Worktree); !os.IsNotExist(err) {
+		t.Errorf("worktree still there")
+	}
+	if b := e.git(e.repo, "branch", "--list", "docket/fp-1"); b != "" {
+		t.Errorf("local branch still there")
+	}
+}

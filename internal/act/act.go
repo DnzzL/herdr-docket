@@ -222,6 +222,43 @@ func (a Act) Kill(ctx context.Context, addr string) {
 	}
 }
 
+// Publish pushes the task's branch and opens its pull request the first time.
+func (a Act) Publish(ctx context.Context, t task.Task) (task.Task, error) {
+	if !a.Cfg.PR || t.Branch == "" {
+		return t, nil
+	}
+	if _, err := git(ctx, t.Worktree, "push", "--force-with-lease", "-u", "origin", t.Branch); err != nil {
+		return t, err
+	}
+	if t.PR != "" {
+		return t, nil
+	}
+	out, err := run(ctx, t.Repo, "gh", "pr", "create", "--base", t.Base, "--head", t.Branch,
+		"--title", t.ID+": "+t.Title, "--body-file", t.Proof)
+	if err != nil {
+		return t, err
+	}
+	lines := strings.Split(out, "\n")
+	t.PR = strings.TrimSpace(lines[len(lines)-1])
+	return t, nil
+}
+
+// MergePR merges the task's pull request on GitHub, then removes the
+// worktree and both branches and brings the base checkout up to date when it
+// is the one checked out. Only the merge itself can fail the accept.
+func (a Act) MergePR(ctx context.Context, t task.Task) error {
+	if _, err := run(ctx, t.Repo, "gh", "pr", "merge", t.PR, "--squash"); err != nil {
+		return err
+	}
+	git(ctx, t.Repo, "worktree", "remove", "--force", t.Worktree) //nolint:errcheck // cleanup
+	git(ctx, t.Repo, "branch", "-D", t.Branch)                    //nolint:errcheck
+	git(ctx, t.Repo, "push", "origin", "--delete", t.Branch)      //nolint:errcheck
+	if head, err := git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD"); err == nil && head == t.Base {
+		git(ctx, t.Repo, "pull", "--ff-only", "origin", t.Base) //nolint:errcheck // a dirty checkout stays as is
+	}
+	return nil
+}
+
 // Merge fast-forwards the base branch to the task's branch in the repo's own
 // checkout, then removes the worktree and the merged branch. A base that moved
 // on is not merged: the worker must rebase first.

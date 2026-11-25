@@ -41,6 +41,14 @@ get)
 esac
 `
 
+// fakeGH stands in for the GitHub CLI: it logs each call and answers
+// "pr create" with a pull request URL.
+const fakeGH = `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKEHC/gh.log"
+[ "$1 $2" = "pr create" ] && echo "https://github.com/acme/portal/pull/7"
+exit 0
+`
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	dir := t.TempDir()
@@ -55,6 +63,9 @@ func newEnv(t *testing.T) *env {
 	if err := os.WriteFile(filepath.Join(e.hc, "hc"), []byte(fakeHC), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(e.hc, "gh"), []byte(fakeGH), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", e.hc+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKEHC", e.hc)
 	e.config("")
@@ -64,8 +75,9 @@ func newEnv(t *testing.T) *env {
 // config writes the config file: notifications go to a file, plus extra.
 func (e *env) config(extra string) {
 	e.t.Helper()
-	body := fmt.Sprintf("worktrees = %q\n[notify]\ncommand = 'printf \"%%s\\n\" \"$DOCKET_TITLE\" >> %s'\n%s",
-		filepath.Join(e.dir, "worktrees"), filepath.Join(e.dir, "notified"), extra)
+	// extra first: its top-level keys must come before any table
+	body := fmt.Sprintf("worktrees = %q\n%s\n[notify]\ncommand = 'printf \"%%s\\n\" \"$DOCKET_TITLE\" >> %s'\n",
+		filepath.Join(e.dir, "worktrees"), extra, filepath.Join(e.dir, "notified"))
 	if err := os.WriteFile(e.cfg, []byte(body), 0o644); err != nil {
 		e.t.Fatal(err)
 	}
@@ -119,6 +131,7 @@ type task struct {
 	Reviewer string    `json:"reviewer"`
 	Worktree string    `json:"worktree"`
 	Branch   string    `json:"branch"`
+	PR       string    `json:"pr"`
 	Round    int       `json:"round"`
 	Status   string    `json:"status"`
 	NeedsYou *string   `json:"needs_you"`

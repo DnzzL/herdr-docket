@@ -34,6 +34,9 @@ export default class Docket extends View {
     if (checking()) return;
     this.refresh(cx);
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
+    // tick: recover from ended agents and fill free slots, on every machine,
+    // while herdr-app runs. Several copies ticking at once is harmless.
+    cx.timer.every(60000, () => this.tick());
   }
 
   refresh(cx) {
@@ -56,6 +59,11 @@ export default class Docket extends View {
       if (open) this.loadProof(open, cx); // a new ready brings a new proof
       cx.notify();
     });
+  }
+
+  tick() {
+    const where = [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
+    for (const on of where) exec("docket", ["tick"], { on, timeout: 60000 }).catch(() => {});
   }
 
   // docket <args> on the task's machine, then refresh.
@@ -277,6 +285,9 @@ export default class Docket extends View {
       title: InputState.new({ placeholder: "What should be done?" }),
       prompt: TextareaState.new({ placeholder: "Details for the agent (optional)" }),
       start: "auto",
+      agent: InputState.new({ placeholder: "default" }),
+      model: InputState.new({ placeholder: "default" }),
+      review: "",
       repo: sp?.folder ?? "",
       machine: sp?.machine ?? "",
     };
@@ -295,9 +306,13 @@ export default class Docket extends View {
       const args = ["add", title, "--repo", f.repo, "--start", f.start];
       const prompt = f.prompt.value().trim();
       if (prompt) args.push("--prompt", prompt);
+      const agent = f.agent.value().trim(), model = f.model.value().trim();
+      if (agent) args.push("--agent", agent);
+      if (model) args.push("--model", model);
+      if (f.review) args.push("--review", f.review);
       this.act(cx, f.machine, args, () => { this.form = null; });
     };
-    return v_flex().id("dk-form").size_full().px(14).py(12)
+    return v_flex().id("dk-form").size_full().overflow_y_scrollbar().px(14).py(12)
       .child(h_flex().justify_between().items_center()
         .child(div().text_size(15).font_semibold().child("New task"))
         .child(div().id("dk-form-close").cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.form = null; cx.notify(); }).child("Cancel")))
@@ -310,6 +325,12 @@ export default class Docket extends View {
       .child(label("Start"))
       .child(h_flex().gap(4).children([["auto", "Now"], ["next", "Next"], ["manual", "Later (to do)"]].map(([k, s]) =>
         this.chip(`dk-s-${k}`, s, f.start === k, (_e, cx) => { f.start = k; cx.notify(); }, t))))
+      .child(h_flex().gap(10)
+        .child(v_flex().flex_1().child(label("Agent")).child(Input.new(f.agent).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5)))
+        .child(v_flex().flex_1().child(label("Model")).child(Input.new(f.model).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5))))
+      .child(label("Review"))
+      .child(h_flex().gap(4).children([["", "Default"], ["on", "On"], ["off", "Off"]].map(([k, s]) =>
+        this.chip(`dk-rv-${k || "default"}`, s, f.review === k, (_e, cx) => { f.review = k; cx.notify(); }, t))))
       .when(Boolean(this.message), (el) => el.child(div().pt(10).text_size(12).text_color(t.blocked).child(this.message)))
       .child(h_flex().pt(16).justify_end().child(this.button("dk-submit", "Add task", true, submit, t)));
   }

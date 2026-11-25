@@ -315,6 +315,9 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 		if t.Proof, err = a.KeepProof(t, t.Proof); err != nil {
 			return t, err
 		}
+		if t, err = a.Publish(ctx, t); err != nil {
+			return t, err
+		}
 	}
 	switch {
 	case from == task.Queued && to == task.Running:
@@ -360,7 +363,7 @@ func (c *cmd) save(ctx context.Context, done task.Task, actErr error) ([]change,
 			return err
 		}
 		t.Terminal, t.Reviewer, t.Proof = done.Terminal, done.Reviewer, done.Proof
-		t.Worktree, t.Branch, t.Base = done.Worktree, done.Branch, done.Base
+		t.Worktree, t.Branch, t.Base, t.PR = done.Worktree, done.Branch, done.Base, done.PR
 		old := t
 		if actErr != nil {
 			if f, ferr := t.Fail(actErr.Error()); ferr == nil {
@@ -644,7 +647,11 @@ func (c *cmd) accept(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.Merge(ctx, t); err != nil {
+	merge := a.Merge
+	if t.PR != "" {
+		merge = a.MergePR
+	}
+	if err := merge(ctx, t); err != nil {
 		return err
 	}
 	_, err = c.mutate(ctx, t.ID, task.Task.Accept)

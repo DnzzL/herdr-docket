@@ -66,6 +66,7 @@ type Task struct {
 	MustFix  []Level   `json:"must_fix"`
 	Base     string    `json:"base"` // branch the work starts from and merges into
 	Branch   string    `json:"branch"`
+	PR       string    `json:"pr"` // its pull request URL, when the repo uses them
 	Worktree string    `json:"worktree"`
 	Terminal string    `json:"terminal"` // the worker's
 	Reviewer string    `json:"reviewer"` // the current reviewer's terminal

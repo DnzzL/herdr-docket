@@ -15,6 +15,7 @@ import (
 type Config struct {
 	MaxRunning int                       `toml:"max_running"`
 	Worktrees  string                    `toml:"worktrees"` // where task worktrees go
+	PR         bool                      `toml:"pr"`        // a GitHub pull request per task, merged on accept
 	Worker     Role                      `toml:"worker"`
 	Review     Review                    `toml:"review"`
 	Agents     map[string]Agent          `toml:"agents"`

@@ -1,0 +1,1 @@
+{ "place": "none", "palette": [{ "title": "Docket proofs", "command": "mod.open", "args": { "name": "docket-artifacts" }, "words": "artifacts proof" }] }
