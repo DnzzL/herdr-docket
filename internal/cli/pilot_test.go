@@ -34,6 +34,9 @@ func captain(repo string) map[string]string {
 func TestCaptainIsStartedOnceAndRestartedWhenGone(t *testing.T) {
 	e := newEnv(t)
 	addr := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo))
+	if !strings.Contains(e.hcLog(), "Write titles and prompts in English") {
+		t.Errorf("captain brief doesn't ask for English")
+	}
 	if addr != "t1" || !strings.Contains(e.hcLog(), "--name captain-fp --cwd "+realpath(t, e.repo)) {
 		t.Fatalf("captain %q:\n%s", addr, e.hcLog())
 	}

@@ -539,6 +539,7 @@ workers do, one per task, each in its own git worktree, started and reviewed by 
   One task per change that can be reviewed and merged on its own. --start auto starts it when a slot is free,
   --start next puts it first, no --start keeps it as an idea the person starts later.
   --agent pi|claude|codex --model <m> only when the task calls for one.
+  Write titles and prompts in English, whatever language the person uses.
 - See the queue: %[1]s ls, one task: %[1]s show <id>. A task that needs the person shows "needs you".
 - A worker that asks a question waits in its own terminal: tell the person, or answer it with
   hc send <its terminal> "<answer>" when it is yours to answer.
