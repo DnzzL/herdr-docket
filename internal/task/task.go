@@ -64,9 +64,11 @@ type Task struct {
 	Round    int       `json:"round"`  // reviews started so far
 	Rounds   int       `json:"rounds"` // fix rounds a review may ask for
 	MustFix  []Level   `json:"must_fix"`
+	Base     string    `json:"base"` // branch the work starts from and merges into
 	Branch   string    `json:"branch"`
 	Worktree string    `json:"worktree"`
-	Terminal string    `json:"terminal"`
+	Terminal string    `json:"terminal"` // the worker's
+	Reviewer string    `json:"reviewer"` // the current reviewer's terminal
 	Status   string    `json:"status"`
 	Proof    string    `json:"proof"`
 	Findings []Finding `json:"findings"`
@@ -97,8 +99,9 @@ func refuse(t Task, what string) error {
 	return fmt.Errorf("%w: %s %s while %s", ErrTransition, what, t.ID, t.State)
 }
 
+// Queue puts a todo task, or a failed one to retry, in the queue.
 func (t Task) Queue(next bool) (Task, error) {
-	if t.State != Todo {
+	if t.State != Todo && t.State != Failed {
 		return t, refuse(t, "start")
 	}
 	t.State = Queued
@@ -187,6 +190,16 @@ func (t Task) Reject(feedback string) (Task, error) {
 	}
 	t.Feedback = append(t.Feedback, feedback)
 	t.State = Running
+	return t, nil
+}
+
+// Fail ends an active or queued task that cannot go on, saying why.
+func (t Task) Fail(why string) (Task, error) {
+	if !t.Active() && t.State != Queued {
+		return t, refuse(t, "fail")
+	}
+	t.State = Failed
+	t.Status = why
 	return t, nil
 }
 

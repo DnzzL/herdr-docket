@@ -1,8 +1,10 @@
 // Package cli is docket's command line: the one seam people, captains,
 // workers, reviewers and the herdr-app mod all use.
 //
-// Each command runs in one database transaction, then fills free slots from
-// the queue. Step 1: state only, no agents are launched yet.
+// Each command changes state in one database transaction (filling free slots
+// from the queue), then acts on what changed: worktrees, agents, merges,
+// notifications. What an action reports is saved in a second transaction; an
+// action that fails fails its task.
 package cli
 
 import (
@@ -13,9 +15,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/DnzzL/herdr-docket/internal/act"
+	"github.com/DnzzL/herdr-docket/internal/config"
 	"github.com/DnzzL/herdr-docket/internal/store"
 	"github.com/DnzzL/herdr-docket/internal/task"
 )
@@ -28,14 +33,6 @@ const (
 	exitUsage      = 64
 )
 
-// Defaults until the config file lands.
-const (
-	maxRunning = 4
-	rounds     = 1
-)
-
-var defaultMustFix = []task.Level{task.Blocker, task.Major}
-
 var errUsage = errors.New("usage")
 
 func usagef(format string, a ...any) error {
@@ -45,12 +42,13 @@ func usagef(format string, a ...any) error {
 const usage = `docket - tasks worked by coding agents in herdr
 
   add "<title>" [--prompt P] [--start manual|next|auto] [--agent A] [--model M]
-                [--review on|off] [--repo DIR] [--on MACHINE]
+                [--review on|off] [--repo DIR]
   start <id> [--next]
   ls [--repo DIR | --all] [--state S] [--json]
   show <id> [--json]
   accept <id> | reject <id> "<feedback>" | cancel <id>
   tick
+  --on MACHINE <command>   run the command on another herdr machine
 
   agents ($DOCKET_TASK, $DOCKET_ROLE):
   status "<msg>" | ready --proof FILE.md            (worker)
@@ -59,7 +57,10 @@ const usage = `docket - tasks worked by coding agents in herdr
 
 // Run runs one docket command and returns its exit code.
 func Run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	err := run(ctx, args, getenv, stdout)
+	if machine, rest, ok := takeOn(args); ok {
+		return proxy(ctx, machine, rest, stdout, stderr)
+	}
+	err := run(ctx, args, getenv, stdout, stderr)
 	switch {
 	case err == nil:
 		return exitOK
@@ -75,9 +76,47 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 }
 
-func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
+// takeOn removes "--on MACHINE" from args.
+func takeOn(args []string) (string, []string, bool) {
+	for i, a := range args {
+		if a == "--on" && i+1 < len(args) {
+			return args[i+1], append(append([]string{}, args[:i]...), args[i+2:]...), true
+		}
+		if m, ok := strings.CutPrefix(a, "--on="); ok {
+			return m, append(append([]string{}, args[:i]...), args[i+1:]...), true
+		}
+	}
+	return "", args, false
+}
+
+// proxy runs docket on another machine: its tasks live in that machine's
+// database, next to its repos.
+func proxy(ctx context.Context, machine string, args []string, stdout, stderr io.Writer) int {
+	cmd := exec.CommandContext(ctx, "hc", append([]string{"exec", "--on", machine, "--", "docket"}, args...)...)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := cmd.Run()
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+		return ee.ExitCode()
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "docket: --on %s: %v\n", machine, err)
+		return exitError
+	}
+	return exitOK
+}
+
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return usagef("no command")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	cfgPath := config.Path(getenv, home)
+	cfg, err := config.Load(cfgPath, home)
+	if err != nil {
+		return err
 	}
 	path, err := dbPath(getenv)
 	if err != nil {
@@ -88,7 +127,21 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return err
 	}
 	defer st.Close()
-	c := &cmd{st: st, getenv: getenv, out: stdout}
+	bin := getenv("DOCKET_BIN")
+	if bin == "" {
+		if bin, err = os.Executable(); err != nil {
+			return err
+		}
+	}
+	env := []string{"DOCKET_DB=" + path}
+	if getenv("DOCKET_CONFIG") != "" {
+		env = append(env, "DOCKET_CONFIG="+cfgPath)
+	}
+	if getenv("DOCKET_BIN") != "" {
+		env = append(env, "DOCKET_BIN="+bin)
+	}
+	c := &cmd{st: st, cfg: cfg, getenv: getenv, out: stdout, warn: stderr,
+		bin: bin, env: env, data: filepath.Dir(path)}
 
 	name, rest := args[0], args[1:]
 	switch name {
@@ -109,7 +162,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	case "verdict":
 		return c.verdict(ctx, rest)
 	case "accept":
-		return c.byID(ctx, rest, "accept", task.Task.Accept)
+		return c.accept(ctx, rest)
 	case "reject":
 		return c.reject(ctx, rest)
 	case "cancel":
@@ -144,9 +197,22 @@ func dbPath(getenv func(string) string) (string, error) {
 
 type cmd struct {
 	st     *store.Store
+	cfg    config.Config
 	getenv func(string) string
 	out    io.Writer
+	warn   io.Writer
+	bin    string   // docket, as agents call it
+	env    []string // what agents need to reach this database and config
+	data   string
 }
+
+func (c *cmd) actFor(repo string) (act.Act, error) {
+	cfg, err := c.cfg.For(repo)
+	return act.Act{Cfg: cfg, Docket: c.bin, Env: c.env, Data: c.data}, err
+}
+
+// change is one task's state before and after a transaction.
+type change struct{ old, new task.Task }
 
 // parse parses flags wherever they sit among the positional arguments and
 // checks the positional count.
@@ -170,41 +236,149 @@ func parse(fs *flag.FlagSet, args []string, want int, names string) ([]string, e
 	return pos, nil
 }
 
-// mutate applies change to one task, then fills free slots, in one transaction.
-func (c *cmd) mutate(ctx context.Context, id string, change func(task.Task) (task.Task, error)) (task.Task, error) {
+// mutate applies fn to one task and fills free slots in one transaction, then
+// acts on every task that changed.
+func (c *cmd) mutate(ctx context.Context, id string, fn func(task.Task) (task.Task, error)) (task.Task, error) {
 	var out task.Task
+	var changes []change
 	err := c.st.Do(ctx, func(x *store.Tx) error {
 		t, err := x.Get(id)
 		if err != nil {
 			return err
 		}
-		if out, err = change(t); err != nil {
+		if out, err = fn(t); err != nil {
 			return err
 		}
 		if err := x.Put(out); err != nil {
 			return err
 		}
-		return fill(x, out.Repo)
+		changes = append(changes, change{t, out})
+		started, err := c.fill(x, out.Repo)
+		changes = append(changes, started...)
+		return err
 	})
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	return out, c.apply(ctx, changes)
 }
 
 // fill starts queued tasks of repo while it has free slots.
-func fill(x *store.Tx, repo string) error {
+func (c *cmd) fill(x *store.Tx, repo string) ([]change, error) {
+	cfg, err := c.cfg.For(repo)
+	if err != nil {
+		return nil, err
+	}
 	tasks, err := x.List(repo)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, t := range task.ToStart(tasks, maxRunning) {
-		t, err := t.Begin()
+	var out []change
+	for _, t := range task.ToStart(tasks, cfg.MaxRunning) {
+		n, err := t.Begin()
+		if err != nil {
+			return nil, err
+		}
+		if err := x.Put(n); err != nil {
+			return nil, err
+		}
+		out = append(out, change{t, n})
+	}
+	return out, nil
+}
+
+// apply acts on each change. An action that fails fails its task; the errors
+// are returned together once every change has been acted on.
+func (c *cmd) apply(ctx context.Context, changes []change) error {
+	var errs []error
+	for _, ch := range changes {
+		t, err := c.effect(ctx, ch)
+		more, serr := c.save(ctx, t, err)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %v", t.ID, err))
+		}
+		errs = append(errs, serr, c.apply(ctx, more))
+	}
+	return errors.Join(errs...)
+}
+
+func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
+	t, from, to := ch.new, ch.old.State, ch.new.State
+	if from == to {
+		return t, nil // a status or a finding: nothing to do in the world
+	}
+	a, err := c.actFor(t.Repo)
+	if err != nil {
+		return t, err
+	}
+	if from == task.Running && (to == task.Review || to == task.Ready) {
+		if t.Proof, err = a.KeepProof(t, t.Proof); err != nil {
+			return t, err
+		}
+	}
+	switch {
+	case from == task.Queued && to == task.Running:
+		if t, err = a.Prepare(ctx, t); err != nil {
+			return t, err
+		}
+		return a.StartWorker(ctx, t, "")
+	case from == task.Review && to == task.Running:
+		a.Kill(ctx, t.Reviewer)
+		return a.Tell(ctx, t, act.FixNote(t, c.bin))
+	case from == task.Ready && to == task.Running:
+		return a.Tell(ctx, t, act.RejectNote(t, c.bin))
+	case to == task.Review:
+		return a.StartReviewer(ctx, t)
+	case to == task.Ready:
+		a.Kill(ctx, t.Reviewer)
+		c.notify(ctx, a, t, "ready to accept")
+	case to == task.Done:
+		a.Kill(ctx, t.Terminal)
+	case to == task.Cancelled:
+		a.Kill(ctx, t.Reviewer)
+		a.Kill(ctx, t.Terminal)
+	case to == task.Failed:
+		a.Kill(ctx, t.Reviewer)
+		c.notify(ctx, a, t, "failed: "+t.Status)
+	}
+	return t, nil
+}
+
+func (c *cmd) notify(ctx context.Context, a act.Act, t task.Task, what string) {
+	if err := a.Notify(ctx, t.ID+" "+what, t.Title); err != nil {
+		fmt.Fprintf(c.warn, "docket: %s: %v\n", t.ID, err)
+	}
+}
+
+// save writes back what an action learned (terminals, worktree, proof), or
+// fails the task when the action failed, and fills the slot that frees.
+func (c *cmd) save(ctx context.Context, done task.Task, actErr error) ([]change, error) {
+	var more []change
+	err := c.st.Do(ctx, func(x *store.Tx) error {
+		t, err := x.Get(done.ID)
 		if err != nil {
 			return err
+		}
+		t.Terminal, t.Reviewer, t.Proof = done.Terminal, done.Reviewer, done.Proof
+		t.Worktree, t.Branch, t.Base = done.Worktree, done.Branch, done.Base
+		old := t
+		if actErr != nil {
+			if f, ferr := t.Fail(actErr.Error()); ferr == nil {
+				t = f
+				more = append(more, change{old, t})
+			}
 		}
 		if err := x.Put(t); err != nil {
 			return err
 		}
-	}
-	return nil
+		if t.State == task.Failed {
+			started, err := c.fill(x, t.Repo)
+			more = append(more, started...)
+			return err
+		}
+		return nil
+	})
+	return more, err
 }
 
 func (c *cmd) add(ctx context.Context, args []string) error {
@@ -213,9 +387,8 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 	start := fs.String("start", string(task.Manual), "")
 	agent := fs.String("agent", "", "")
 	model := fs.String("model", "", "")
-	review := fs.String("review", "on", "")
+	review := fs.String("review", "", "")
 	repo := fs.String("repo", "", "")
-	machine := fs.String("on", "", "")
 	pos, err := parse(fs, args, 1, `"<title>"`)
 	if err != nil {
 		return err
@@ -228,32 +401,50 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 	if !s.Valid() {
 		return usagef("add: --start is manual, next or auto, not %q", *start)
 	}
-	if *review != "on" && *review != "off" {
+	if *review != "" && *review != "on" && *review != "off" {
 		return usagef("add: --review is on or off, not %q", *review)
 	}
 	dir, err := repoDir(*repo)
 	if err != nil {
 		return err
 	}
+	dir = act.RepoRoot(ctx, dir)
+	cfg, err := c.cfg.For(dir)
+	if err != nil {
+		return err
+	}
+	if *agent != "" {
+		if _, err := cfg.Argv(*agent, ""); err != nil {
+			return usagef("add: --agent %s: %v", *agent, err)
+		}
+	}
 	t := task.Task{
-		Repo: dir, Machine: *machine, Title: title, Prompt: *prompt,
+		Repo: dir, Title: title, Prompt: *prompt,
 		State: task.Todo, Start: s, Agent: *agent, Model: *model,
-		Review: *review == "on", Rounds: rounds, MustFix: defaultMustFix,
+		Review: cfg.Review.On, Rounds: cfg.Review.Rounds,
+	}
+	if *review != "" {
+		t.Review = *review == "on"
+	}
+	for _, l := range cfg.Review.MustFix {
+		t.MustFix = append(t.MustFix, task.Level(l))
 	}
 	if s != task.Manual {
 		t.State = task.Queued
 	}
+	var started []change
 	err = c.st.Do(ctx, func(x *store.Tx) error {
 		if t, err = x.Add(task.Prefix(filepath.Base(dir)), t); err != nil {
 			return err
 		}
-		return fill(x, dir)
+		started, err = c.fill(x, dir)
+		return err
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(c.out, t.ID)
-	return nil
+	return c.apply(ctx, started)
 }
 
 func repoDir(dir string) (string, error) {
@@ -378,26 +569,79 @@ func (c *cmd) verdict(ctx context.Context, args []string) error {
 	return err
 }
 
+// tick fails tasks whose agent has ended, then fills every repo's free slots.
 func (c *cmd) tick(ctx context.Context, args []string) error {
 	if _, err := parse(flag.NewFlagSet("tick", flag.ContinueOnError), args, 0, "no arguments"); err != nil {
 		return err
 	}
-	return c.st.Do(ctx, func(x *store.Tx) error {
-		tasks, err := x.List("")
+	var tasks []task.Task
+	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { tasks, err = x.List(""); return err }); err != nil {
+		return err
+	}
+	var errs []error
+	for _, t := range tasks {
+		addr, who := t.Terminal, "worker"
+		if t.State == task.Review {
+			addr, who = t.Reviewer, "reviewer"
+		}
+		if !t.Active() {
+			continue
+		}
+		a, err := c.actFor(t.Repo)
 		if err != nil {
-			return err
+			errs = append(errs, err)
+			continue
 		}
-		seen := map[string]bool{}
-		for _, t := range tasks {
-			if !seen[t.Repo] {
-				seen[t.Repo] = true
-				if err := fill(x, t.Repo); err != nil {
-					return err
-				}
+		if addr != "" && a.Alive(ctx, addr) {
+			continue
+		}
+		seen := t
+		_, err = c.mutate(ctx, t.ID, func(now task.Task) (task.Task, error) {
+			if now.State != seen.State || now.Terminal != seen.Terminal || now.Reviewer != seen.Reviewer {
+				return now, errMoved // it moved on while we looked
 			}
+			return now.Fail("the " + who + " ended before finishing")
+		})
+		if err != nil && !errors.Is(err, errMoved) {
+			errs = append(errs, err)
 		}
-		return nil
-	})
+	}
+	repos := map[string]bool{}
+	for _, t := range tasks {
+		repos[t.Repo] = true
+	}
+	for repo := range repos {
+		var started []change
+		err := c.st.Do(ctx, func(x *store.Tx) (err error) { started, err = c.fill(x, repo); return err })
+		errs = append(errs, err, c.apply(ctx, started))
+	}
+	return errors.Join(errs...)
+}
+
+var errMoved = errors.New("task moved on")
+
+// accept merges the task's branch, then marks it done.
+func (c *cmd) accept(ctx context.Context, args []string) error {
+	pos, err := parse(flag.NewFlagSet("accept", flag.ContinueOnError), args, 1, "<id>")
+	if err != nil {
+		return err
+	}
+	var t task.Task
+	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { t, err = x.Get(pos[0]); return err }); err != nil {
+		return err
+	}
+	if _, err := t.Accept(); err != nil {
+		return err
+	}
+	a, err := c.actFor(t.Repo)
+	if err != nil {
+		return err
+	}
+	if err := a.Merge(ctx, t); err != nil {
+		return err
+	}
+	_, err = c.mutate(ctx, t.ID, task.Task.Accept)
+	return err
 }
 
 // view is a task as docket prints it: the stored task plus derived fields.
@@ -461,6 +705,7 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 		if dir, err = repoDir(*repo); err != nil {
 			return err
 		}
+		dir = act.RepoRoot(ctx, dir)
 	}
 	var tasks []task.Task
 	err := c.st.Do(ctx, func(x *store.Tx) error {

@@ -1,0 +1,222 @@
+package cli_test
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func (e *env) git(dir string, args ...string) string {
+	e.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		e.e(err, "git %v: %s", args, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (e *env) e(err error, format string, a ...any) {
+	e.t.Helper()
+	e.t.Fatalf(format+": %v", append(a, err)...)
+}
+
+// gitRepo makes e.repo a git repo on main with one commit.
+func (e *env) gitRepo() {
+	e.t.Helper()
+	e.git(e.repo, "init", "-q", "-b", "main")
+	e.commit(e.repo, "README.md", "hi")
+}
+
+func (e *env) commit(dir, file, body string) {
+	e.t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+	e.git(dir, "add", file)
+	e.git(dir, "commit", "-q", "-m", file)
+}
+
+// proofIn writes a proof into the task's worktree, as a worker would.
+func (e *env) proofIn(worktree string) string {
+	e.t.Helper()
+	p := filepath.Join(worktree, ".docket", "proof.md")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("# Done"), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func TestWorkerStartsInItsOwnWorktreeWithItsBrief(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("Cache the lists", "--start", "auto", "--prompt", "Use a 5 min TTL")
+	tk := e.show(id)
+	if tk.Terminal != "t1" || tk.Branch != "docket/fp-1" {
+		t.Fatalf("got %+v", tk)
+	}
+	if got := e.git(tk.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != "docket/fp-1" {
+		t.Fatalf("worktree on %q", got)
+	}
+	log := e.hcLog()
+	for _, want := range []string{
+		"run --bg --json --no-parent --no-notify --name fp-1 --cwd " + tk.Worktree,
+		"--label docket.role=worker -- env DOCKET_TASK=FP-1 DOCKET_ROLE=worker DOCKET_DB=" + e.db,
+		"claude You work on docket task FP-1: Cache the lists", // no model: no --model flag
+		"Use a 5 min TTL",
+		"/opt/docket ready --proof .docket/proof.md",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("hc calls lack %q:\n%s", want, log)
+		}
+	}
+}
+
+func TestReviewStartsReviewerAndSendsFindingsBack(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto", "--model", "sonnet")
+	tk := e.show(id)
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+
+	tk = e.show(id)
+	if tk.Reviewer != "t2" || !strings.HasPrefix(tk.Proof, e.dir) || strings.HasPrefix(tk.Proof, tk.Worktree) {
+		t.Fatalf("after ready: %+v (proof must be kept outside the worktree)", tk)
+	}
+	if !strings.Contains(e.hcLog(), "DOCKET_BIN=/opt/docket claude --model sonnet You work") {
+		t.Errorf("the task's model is not used:\n%s", e.hcLog())
+	}
+	if !strings.Contains(e.hcLog(), "--name fp-1-review-1") || !strings.Contains(e.hcLog(), "DOCKET_ROLE=reviewer") {
+		t.Fatalf("no reviewer started:\n%s", e.hcLog())
+	}
+
+	e.ok(reviewer(id), "finding", "major", "cache never expires")
+	e.ok(reviewer(id), "verdict", "fail")
+	log := e.hcLog()
+	if !strings.Contains(log, "kill t2") {
+		t.Errorf("reviewer not ended:\n%s", log)
+	}
+	if !strings.Contains(log, "send t1 Review round 1 found:\n- [major] cache never expires") {
+		t.Errorf("findings not sent to the worker:\n%s", log)
+	}
+}
+
+func TestFixGoesToANewWorkerWhenTheOldOneEnded(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "finding", "blocker", "data loss")
+	os.WriteFile(filepath.Join(e.hc, "dead-t1"), nil, 0o644)
+	e.ok(reviewer(id), "verdict", "fail")
+	if tk := e.show(id); tk.Terminal != "t3" {
+		t.Fatalf("worker %q, want a new one (t3)", tk.Terminal)
+	}
+}
+
+func TestAcceptFastForwardsAndCleansUp(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	if !strings.Contains(e.read("notified"), "FP-1 ready to accept") {
+		t.Errorf("not notified: %q", e.read("notified"))
+	}
+
+	e.ok(nil, "accept", id)
+	e.wantState(id, "done")
+	if _, err := os.Stat(filepath.Join(e.repo, "feature.txt")); err != nil {
+		t.Errorf("main lacks the work: %v", err)
+	}
+	if _, err := os.Stat(tk.Worktree); !os.IsNotExist(err) {
+		t.Errorf("worktree still there: %v", err)
+	}
+	if b := e.git(e.repo, "branch", "--list", "docket/fp-1"); b != "" {
+		t.Errorf("branch still there: %q", b)
+	}
+	if !strings.Contains(e.hcLog(), "kill t1") {
+		t.Errorf("worker not ended")
+	}
+	if s, _ := os.ReadFile(filepath.Join(e.repo, ".git", "info", "exclude")); !strings.Contains(string(s), ".docket/") {
+		t.Errorf(".docket/ not excluded from commits")
+	}
+}
+
+func TestAcceptRefusedWhenBaseMovedOn(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.commit(e.repo, "other.txt", "someone else")
+
+	if _, errs, code := e.run(nil, "accept", id); code == 0 || !strings.Contains(errs, "rebase") {
+		t.Fatalf("accept: exit %d %q, want refused with a rebase hint", code, errs)
+	}
+	e.wantState(id, "ready")
+}
+
+func TestTickFailsDeadWorkerAndStartsTheNext(t *testing.T) {
+	e := newEnv(t)
+	e.config(fmt.Sprintf("[repos.%q]\nmax_running = 1\n", e.repo))
+	a := e.add("a", "--start", "auto")
+	b := e.add("b", "--start", "auto")
+	e.wantState(b, "queued") // the repo's own limit, not the global 4
+
+	e.ok(nil, "tick")
+	e.wantState(a, "running") // alive: left alone
+
+	os.WriteFile(filepath.Join(e.hc, "dead-t1"), nil, 0o644)
+	e.ok(nil, "tick")
+	e.wantState(a, "failed")
+	e.wantState(b, "running")
+	if !strings.Contains(e.read("notified"), "FP-1 failed") {
+		t.Errorf("not notified: %q", e.read("notified"))
+	}
+
+	e.ok(nil, "start", a) // a failed task can be retried
+	e.wantState(a, "queued")
+}
+
+func TestLaunchFailureFailsTheTask(t *testing.T) {
+	e := newEnv(t)
+	os.WriteFile(filepath.Join(e.hc, "fail-run"), nil, 0o644)
+	out, errs, code := e.run(nil, "add", "--repo", e.repo, "x", "--start", "auto")
+	if code == 0 || strings.TrimSpace(out) != "FP-1" {
+		t.Fatalf("exit %d out %q err %q: want the id, then an error", code, out, errs)
+	}
+	if tk := e.show("FP-1"); tk.State != "failed" || !strings.Contains(tk.Status, "no such program") {
+		t.Fatalf("got %+v", tk)
+	}
+}
+
+func TestBadConfigIsReported(t *testing.T) {
+	e := newEnv(t)
+	e.config("[review]\nmust_fix = [\"critical\"]\n")
+	if _, errs, code := e.run(nil, "ls"); code == 0 || !strings.Contains(errs, "critical") {
+		t.Fatalf("exit %d %q", code, errs)
+	}
+}
+
+func TestLsFindsTheRepoFromASubfolderOrAWorktree(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto")
+	sub := filepath.Join(e.repo, "sub")
+	os.Mkdir(sub, 0o755)
+	for _, dir := range []string{sub, e.show(id).Worktree} {
+		if out := e.ok(nil, "ls", "--repo", dir); !strings.Contains(out, id) {
+			t.Errorf("ls from %s: %q, want %s", dir, out, id)
+		}
+	}
+}

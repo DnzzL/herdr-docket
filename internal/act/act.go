@@ -1,0 +1,329 @@
+// Package act does what a task's state change asks of the world: git
+// worktrees, agents in herdr-core terminals (hc), merges and notifications.
+// It never decides a state; the caller saves what it reports.
+package act
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/DnzzL/herdr-docket/internal/config"
+	"github.com/DnzzL/herdr-docket/internal/task"
+)
+
+type Act struct {
+	Cfg    config.Config // already laid over for the task's repo
+	Docket string        // absolute path of the docket binary agents call
+	Env    []string      // KEY=VALUE agents need to reach the same database and config
+	Data   string        // docket's data folder (proof copies)
+}
+
+func run(ctx context.Context, dir string, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = dir
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = strings.TrimSpace(out.String())
+		}
+		return "", fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, msg)
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return run(ctx, dir, "git", args...)
+}
+
+// RepoRoot returns the main checkout of the git repo holding dir (from a
+// worktree too), or dir itself outside git.
+func RepoRoot(ctx context.Context, dir string) string {
+	common, err := git(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err == nil && filepath.Base(common) == ".git" {
+		return filepath.Dir(common)
+	}
+	if top, err := git(ctx, dir, "rev-parse", "--show-toplevel"); err == nil {
+		return top
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return real
+	}
+	return dir
+}
+
+func isGit(ctx context.Context, dir string) bool {
+	_, err := git(ctx, dir, "rev-parse", "--git-dir")
+	return err == nil
+}
+
+// Prepare gives t its worktree, branch and base the first time it runs.
+// Outside git, the task works in the repo folder itself.
+func (a Act) Prepare(ctx context.Context, t task.Task) (task.Task, error) {
+	if t.Worktree != "" {
+		if _, err := os.Stat(t.Worktree); err == nil {
+			return t, nil
+		}
+	}
+	if !isGit(ctx, t.Repo) {
+		t.Worktree = t.Repo
+		return t, nil
+	}
+	base, err := git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return t, err
+	}
+	t.Base = base
+	t.Branch = "docket/" + strings.ToLower(t.ID)
+	t.Worktree = filepath.Join(a.Cfg.Worktrees, filepath.Base(t.Repo), "docket-"+strings.ToLower(t.ID))
+	if err := os.MkdirAll(filepath.Dir(t.Worktree), 0o755); err != nil {
+		return t, err
+	}
+	args := []string{"worktree", "add", "-b", t.Branch, t.Worktree, base}
+	if _, err := git(ctx, t.Repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+t.Branch); err == nil {
+		args = []string{"worktree", "add", t.Worktree, t.Branch} // a retry: keep its commits
+	}
+	if _, err := git(ctx, t.Repo, args...); err != nil {
+		return t, err
+	}
+	return t, excludeDocketDir(ctx, t.Repo)
+}
+
+// excludeDocketDir keeps .docket/ (proofs) out of every worktree's commits.
+func excludeDocketDir(ctx context.Context, repo string) error {
+	common, err := git(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(common, "info", "exclude")
+	b, _ := os.ReadFile(p)
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.TrimSpace(l) == ".docket/" {
+			return nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if len(b) > 0 && !bytes.HasSuffix(b, []byte("\n")) {
+		f.WriteString("\n")
+	}
+	_, err = f.WriteString(".docket/\n")
+	return err
+}
+
+// launch starts an agent in a hidden hc terminal and returns its address.
+func (a Act) launch(ctx context.Context, t task.Task, role, name, agent, model, brief string) (string, error) {
+	argv, err := a.Cfg.Argv(agent, model)
+	if err != nil {
+		return "", err
+	}
+	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify",
+		"--name", name, "--cwd", t.Worktree,
+		"--label", "docket.task=" + t.ID, "--label", "docket.role=" + role,
+		"--", "env", "DOCKET_TASK=" + t.ID, "DOCKET_ROLE=" + role}
+	args = append(args, a.Env...)
+	args = append(args, argv...)
+	args = append(args, brief)
+	out, err := run(ctx, "", "hc", args...)
+	if err != nil {
+		return "", err
+	}
+	var r struct{ Address string }
+	if err := json.Unmarshal([]byte(out), &r); err != nil || r.Address == "" {
+		return "", fmt.Errorf("hc run: no address in %q", out)
+	}
+	return r.Address, nil
+}
+
+// StartWorker starts the task's worker with its brief, plus note if any.
+func (a Act) StartWorker(ctx context.Context, t task.Task, note string) (task.Task, error) {
+	agent, model := t.Agent, t.Model
+	if agent == "" {
+		agent = a.Cfg.Worker.Agent
+		if model == "" {
+			model = a.Cfg.Worker.Model
+		}
+	}
+	brief := a.workerBrief(t)
+	if note != "" {
+		brief += "\n\n" + note
+	}
+	addr, err := a.launch(ctx, t, "worker", strings.ToLower(t.ID), agent, model, brief)
+	if err != nil {
+		return t, err
+	}
+	t.Terminal = addr
+	return t, nil
+}
+
+// Tell sends note to the worker, starting a new one in the same worktree when
+// the old one has ended.
+func (a Act) Tell(ctx context.Context, t task.Task, note string) (task.Task, error) {
+	if t.Terminal != "" && a.Alive(ctx, t.Terminal) {
+		if _, err := run(ctx, "", "hc", "send", t.Terminal, note); err == nil {
+			return t, nil
+		}
+	}
+	return a.StartWorker(ctx, t, note)
+}
+
+func (a Act) StartReviewer(ctx context.Context, t task.Task) (task.Task, error) {
+	name := fmt.Sprintf("%s-review-%d", strings.ToLower(t.ID), t.Round)
+	addr, err := a.launch(ctx, t, "reviewer", name, a.Cfg.Review.Agent, a.Cfg.Review.Model, a.reviewerBrief(t))
+	if err != nil {
+		return t, err
+	}
+	t.Reviewer = addr
+	return t, nil
+}
+
+// Alive reports whether the terminal at addr still runs its program.
+func (a Act) Alive(ctx context.Context, addr string) bool {
+	out, err := run(ctx, "", "hc", "get", addr, "--json")
+	if err != nil {
+		return false
+	}
+	var r struct{ State string }
+	return json.Unmarshal([]byte(out), &r) == nil && r.State == "live"
+}
+
+// Kill ends the terminal at addr; one already gone is fine.
+func (a Act) Kill(ctx context.Context, addr string) {
+	if addr != "" {
+		run(ctx, "", "hc", "kill", addr) //nolint:errcheck // best effort
+	}
+}
+
+// Merge fast-forwards the base branch to the task's branch in the repo's own
+// checkout, then removes the worktree and the merged branch. A base that moved
+// on is not merged: the worker must rebase first.
+func (a Act) Merge(ctx context.Context, t task.Task) error {
+	if t.Branch == "" {
+		return nil // worked in place, nothing to merge
+	}
+	head, err := git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return err
+	}
+	if head != t.Base {
+		return fmt.Errorf("%s has %s checked out, not %s: check out %s to accept", t.Repo, head, t.Base, t.Base)
+	}
+	if _, err := git(ctx, t.Repo, "merge", "--ff-only", t.Branch); err != nil {
+		return fmt.Errorf("can't fast-forward %s to %s (reject it and ask the worker to rebase on %s): %v", t.Base, t.Branch, t.Base, err)
+	}
+	if _, err := git(ctx, t.Repo, "worktree", "remove", "--force", t.Worktree); err != nil {
+		return err
+	}
+	_, err = git(ctx, t.Repo, "branch", "-d", t.Branch)
+	return err
+}
+
+// KeepProof copies the proof's folder out of the worktree, so it outlives it,
+// and returns where the proof file now is.
+func (a Act) KeepProof(t task.Task, proof string) (string, error) {
+	dst := filepath.Join(a.Data, "proofs", t.ID)
+	if err := os.RemoveAll(dst); err != nil {
+		return "", err
+	}
+	if err := os.CopyFS(dst, os.DirFS(filepath.Dir(proof))); err != nil {
+		return "", fmt.Errorf("keep proof: %v", err)
+	}
+	return filepath.Join(dst, filepath.Base(proof)), nil
+}
+
+// Notify tells the person; a failure to notify is reported, not fatal.
+func (a Act) Notify(ctx context.Context, title, msg string) error {
+	if a.Cfg.Notify.Command == "" {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "sh", "-c", a.Cfg.Notify.Command)
+	cmd.Env = append(os.Environ(), "DOCKET_TITLE="+title, "DOCKET_MSG="+msg)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return errors.New("notify: " + strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (a Act) workerBrief(t task.Task) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You work on docket task %s: %s\n\n", t.ID, t.Title)
+	if t.Prompt != "" {
+		fmt.Fprintf(&b, "%s\n\n", t.Prompt)
+	}
+	fmt.Fprintf(&b, "Work only in %s", t.Worktree)
+	if t.Branch != "" {
+		fmt.Fprintf(&b, " (branch %s, from %s). Commit as you go. Don't merge, push or rebase shared branches", t.Branch, t.Base)
+	}
+	fmt.Fprintf(&b, `. Don't start other agents.
+
+Report with docket (already set up for you):
+- At the start and at each step: %[1]s status "<what you're doing now, at most 40 characters>"
+- If something blocks you or the task is unclear: set your status to why, ask in this chat and wait.
+- Run the project's checks before you say you're done.
+- When done, write .docket/proof.md in your folder, in Markdown: what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked. Then run: %[1]s ready --proof .docket/proof.md
+`, a.Docket)
+	return b.String()
+}
+
+func (a Act) reviewerBrief(t task.Task) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You review docket task %s, read-only: don't edit files, commit or start agents.\n\nThe task: %s\n", t.ID, t.Title)
+	if t.Prompt != "" {
+		fmt.Fprintf(&b, "%s\n", t.Prompt)
+	}
+	if t.Branch != "" {
+		fmt.Fprintf(&b, "\nThe change: git diff %s...HEAD in %s.\n", t.Base, t.Worktree)
+	} else {
+		fmt.Fprintf(&b, "\nThe change: the uncommitted and recent work in %s.\n", t.Worktree)
+	}
+	fmt.Fprintf(&b, `The worker's proof: %[2]s
+
+Report what the change broke, left undone or added beyond the task, each with its proof, one command per finding:
+  %[1]s finding blocker|major|minor "<what, where, why>"
+blocker: breaks or loses people's work, or unsafe. major: someone would hit it, or a claim in the proof is false. minor: rarely hit, or style.
+The worker must fix: %[3]s.
+Then end the review with: %[1]s verdict pass|fail
+`, a.Docket, t.Proof, strings.Join(a.Cfg.Review.MustFix, ", "))
+	return b.String()
+}
+
+// FixNote is what the worker is told after a review that sends it back.
+func FixNote(t task.Task, cli string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Review round %d found:\n", t.Round)
+	for _, f := range t.Findings {
+		if f.Round == t.Round {
+			fmt.Fprintf(&b, "- [%s] %s\n", f.Level, f.Text)
+		}
+	}
+	fmt.Fprintf(&b, "Fix every finding at %s, commit, update .docket/proof.md, then run %s ready --proof .docket/proof.md again. A finding you judge wrong: say why in the proof.", levels(t.MustFix), cli)
+	return b.String()
+}
+
+// RejectNote is what the worker is told when the person sends the work back.
+func RejectNote(t task.Task, cli string) string {
+	return fmt.Sprintf("The person sent the work back: %s\nDo it, commit, update .docket/proof.md, then run %s ready --proof .docket/proof.md again.",
+		t.Feedback[len(t.Feedback)-1], cli)
+}
+
+func levels(ls []task.Level) string {
+	var s []string
+	for _, l := range ls {
+		s = append(s, string(l))
+	}
+	return strings.Join(s, " or ")
+}

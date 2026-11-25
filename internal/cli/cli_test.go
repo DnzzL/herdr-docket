@@ -17,27 +17,76 @@ import (
 // commands, which task and role the caller is.
 type env struct {
 	t    *testing.T
+	dir  string
 	db   string
 	repo string
+	hc   string // the fake hc's folder: its log, its counters
+	cfg  string
 }
+
+// fakeHC stands in for herdr-core: it logs each call, hands out terminal
+// addresses t1, t2…, reports a terminal dead once dead-<addr> exists, and
+// fails every run once fail-run exists.
+const fakeHC = `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKEHC/log"
+case "$1" in
+run)
+  [ -e "$FAKEHC/fail-run" ] && { echo "no such program" >&2; exit 1; }
+  n=$(cat "$FAKEHC/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKEHC/n"
+  echo "{\"address\":\"t$n\"}" ;;
+get)
+  if [ -e "$FAKEHC/dead-$2" ]; then echo '{"state":"finished"}'; else echo '{"state":"live"}'; fi ;;
+esac
+`
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	dir := t.TempDir()
-	repo := filepath.Join(dir, "frk_portal")
-	if err := os.Mkdir(repo, 0o755); err != nil {
+	e := &env{t: t, dir: dir, db: filepath.Join(dir, "tasks.db"),
+		repo: filepath.Join(dir, "frk_portal"), hc: filepath.Join(dir, "hc"),
+		cfg: filepath.Join(dir, "config.toml")}
+	for _, d := range []string{e.repo, e.hc} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(e.hc, "hc"), []byte(fakeHC), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return &env{t: t, db: filepath.Join(dir, "tasks.db"), repo: repo}
+	t.Setenv("PATH", e.hc+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKEHC", e.hc)
+	e.config("")
+	return e
+}
+
+// config writes the config file: notifications go to a file, plus extra.
+func (e *env) config(extra string) {
+	e.t.Helper()
+	body := fmt.Sprintf("worktrees = %q\n[notify]\ncommand = 'printf \"%%s\\n\" \"$DOCKET_TITLE\" >> %s'\n%s",
+		filepath.Join(e.dir, "worktrees"), filepath.Join(e.dir, "notified"), extra)
+	if err := os.WriteFile(e.cfg, []byte(body), 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) read(name string) string {
+	b, _ := os.ReadFile(filepath.Join(e.dir, name))
+	return string(b)
+}
+
+func (e *env) hcLog() string {
+	b, _ := os.ReadFile(filepath.Join(e.hc, "log"))
+	return string(b)
 }
 
 func (e *env) run(vars map[string]string, args ...string) (string, string, int) {
 	e.t.Helper()
+	base := map[string]string{"DOCKET_DB": e.db, "DOCKET_CONFIG": e.cfg, "DOCKET_BIN": "/opt/docket"}
 	getenv := func(k string) string {
-		if k == "DOCKET_DB" {
-			return e.db
+		if v, ok := vars[k]; ok {
+			return v
 		}
-		return vars[k]
+		return base[k]
 	}
 	var out, errb bytes.Buffer
 	code := cli.Run(e.t.Context(), args, getenv, &out, &errb)
@@ -64,6 +113,10 @@ type finding struct{ Level, Text string }
 type task struct {
 	ID       string    `json:"id"`
 	State    string    `json:"state"`
+	Terminal string    `json:"terminal"`
+	Reviewer string    `json:"reviewer"`
+	Worktree string    `json:"worktree"`
+	Branch   string    `json:"branch"`
 	Round    int       `json:"round"`
 	Status   string    `json:"status"`
 	NeedsYou *string   `json:"needs_you"`
