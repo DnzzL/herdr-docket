@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DnzzL/herdr-docket/internal/config"
@@ -406,28 +407,57 @@ func (a Act) MergePR(ctx context.Context, t task.Task) error {
 	return nil
 }
 
-// Merge fast-forwards the base branch to the task's branch in the repo's own
-// checkout, then removes the worktree and the merged branch. A base that moved
-// on is not merged: the worker must rebase first.
+// ErrConflict means the task's branch doesn't replay cleanly on its base.
+var ErrConflict = errors.New("conflicts with its base")
+
+// Merge brings the base branch to the task's work, then removes the worktree
+// and the merged branch. A base that moved on gets the work replayed on it
+// (rebase); one checked out moves in its checkout, one not checked out moves
+// alone. It never touches uncommitted changes: it names the ones in its way.
 func (a Act) Merge(ctx context.Context, t task.Task) error {
 	if t.Branch == "" {
 		return nil // worked in place, nothing to merge
+	}
+	if _, err := git(ctx, t.Repo, "merge-base", "--is-ancestor", t.Base, t.Branch); err != nil {
+		if _, err := git(ctx, t.Worktree, "rebase", t.Base); err != nil {
+			git(ctx, t.Worktree, "rebase", "--abort") //nolint:errcheck // nothing to abort when it didn't start
+			return fmt.Errorf("%w %s", ErrConflict, t.Base)
+		}
 	}
 	head, err := git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return err
 	}
-	if head != t.Base {
-		return fmt.Errorf("%s has %s checked out, not %s: check out %s to accept", t.Repo, head, t.Base, t.Base)
-	}
-	if _, err := git(ctx, t.Repo, "merge", "--ff-only", t.Branch); err != nil {
-		return fmt.Errorf("can't fast-forward %s to %s (reject it and ask the worker to rebase on %s): %v", t.Base, t.Branch, t.Base, err)
+	if head == t.Base {
+		if _, err := git(ctx, t.Repo, "merge", "--ff-only", t.Branch); err != nil {
+			if in := inTheWay(ctx, t); len(in) > 0 {
+				return fmt.Errorf("%s has uncommitted changes the merge would overwrite (%s): commit or stash them, then accept again",
+					t.Repo, strings.Join(in, ", "))
+			}
+			return err
+		}
+	} else if _, err := git(ctx, t.Repo, "fetch", ".", t.Branch+":"+t.Base); err != nil {
+		return err
 	}
 	if _, err := git(ctx, t.Repo, "worktree", "remove", "--force", t.Worktree); err != nil {
 		return err
 	}
-	_, err = git(ctx, t.Repo, "branch", "-d", t.Branch)
+	_, err = git(ctx, t.Repo, "branch", "-D", t.Branch) // merged into the base just above
 	return err
+}
+
+// inTheWay lists the repo checkout's uncommitted files that the task changes.
+func inTheWay(ctx context.Context, t task.Task) []string {
+	changed, _ := git(ctx, t.Repo, "diff", "--name-only", t.Base+"..."+t.Branch)
+	modified, _ := git(ctx, t.Repo, "diff", "--name-only", "HEAD")
+	untracked, _ := git(ctx, t.Repo, "ls-files", "--others", "--exclude-standard")
+	var in []string
+	for _, f := range strings.Fields(modified + "\n" + untracked) {
+		if slices.Contains(strings.Fields(changed), f) {
+			in = append(in, f)
+		}
+	}
+	return in
 }
 
 // KeepProof copies the proof's folder out of the worktree, so it outlives it,

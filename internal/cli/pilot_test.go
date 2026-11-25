@@ -118,8 +118,10 @@ func TestMergeAutoLeavesReadyWhenMergeFails(t *testing.T) {
 	e.gitRepo()
 	id := e.add("x", "--start", "auto", "--review", "off")
 	tk := e.show(id)
-	e.commit(tk.Worktree, "feature.txt", "done")
-	e.commit(e.repo, "other.txt", "moved on")
+	e.commit(tk.Worktree, "README.md", "theirs")
+	if err := os.WriteFile(filepath.Join(e.repo, "README.md"), []byte("my edit"), 0o644); err != nil { // in the way
+		t.Fatal(err)
+	}
 	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
 	e.wantState(id, "ready")
 	if !strings.Contains(e.read("notified"), "FP-1 auto-merge failed") {

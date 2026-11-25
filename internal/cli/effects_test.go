@@ -151,19 +151,75 @@ func TestAcceptFastForwardsAndCleansUp(t *testing.T) {
 	}
 }
 
-func TestAcceptRefusedWhenBaseMovedOn(t *testing.T) {
-	e := newEnv(t)
-	e.gitRepo()
+// readyWith makes a ready task (review off) whose branch commits file.
+func (e *env) readyWith(file, body string) task {
+	e.t.Helper()
 	id := e.add("x", "--start", "auto", "--review", "off")
 	tk := e.show(id)
-	e.commit(tk.Worktree, "feature.txt", "done")
+	e.commit(tk.Worktree, file, body)
 	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
-	e.commit(e.repo, "other.txt", "someone else")
+	return tk
+}
 
-	if _, errs, code := e.run(nil, "accept", id); code == 0 || !strings.Contains(errs, "rebase") {
-		t.Fatalf("accept: exit %d %q, want refused with a rebase hint", code, errs)
+func TestAcceptRebasesWhenBaseMovedOn(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	tk := e.readyWith("feature.txt", "done")
+	e.commit(e.repo, "other.txt", "someone else")
+	e.ok(nil, "accept", tk.ID)
+	e.wantState(tk.ID, "done")
+	for _, f := range []string{"feature.txt", "other.txt"} {
+		if _, err := os.Stat(filepath.Join(e.repo, f)); err != nil {
+			t.Errorf("main lacks %s: %v", f, err)
+		}
 	}
-	e.wantState(id, "ready")
+}
+
+func TestAcceptSendsAConflictBackToTheWorker(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	tk := e.readyWith("feature.txt", "theirs")
+	e.commit(e.repo, "feature.txt", "ours")
+	e.ok(nil, "accept", tk.ID)
+	e.wantState(tk.ID, "running")
+	if got := e.show(tk.ID).Feedback; len(got) != 1 || !strings.Contains(got[0], "rebase on main") {
+		t.Errorf("feedback %q", got)
+	}
+	if st := e.git(tk.Worktree, "status", "--porcelain"); st != "" {
+		t.Errorf("a rebase was left half done:\n%s", st)
+	}
+}
+
+func TestAcceptNamesLocalChangesItWouldOverwrite(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	tk := e.readyWith("README.md", "theirs")
+	if err := os.WriteFile(filepath.Join(e.repo, "README.md"), []byte("my edit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, errs, code := e.run(nil, "accept", tk.ID)
+	if code == 0 || !strings.Contains(errs, "README.md") || !strings.Contains(errs, "commit or stash") {
+		t.Fatalf("accept: exit %d %q", code, errs)
+	}
+	e.wantState(tk.ID, "ready")
+	if b, _ := os.ReadFile(filepath.Join(e.repo, "README.md")); string(b) != "my edit" {
+		t.Errorf("local edit lost: %q", b)
+	}
+}
+
+func TestAcceptMovesABaseThatIsNotCheckedOut(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	tk := e.readyWith("feature.txt", "done")
+	e.git(e.repo, "checkout", "-q", "-b", "other")
+	e.ok(nil, "accept", tk.ID)
+	e.wantState(tk.ID, "done")
+	if got := e.git(e.repo, "show", "main:feature.txt"); got != "done" {
+		t.Errorf("main has %q", got)
+	}
+	if head := e.git(e.repo, "rev-parse", "--abbrev-ref", "HEAD"); head != "other" {
+		t.Errorf("checkout moved to %s", head)
+	}
 }
 
 func TestTickFailsDeadWorkerAndStartsTheNext(t *testing.T) {

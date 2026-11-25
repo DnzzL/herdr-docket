@@ -704,7 +704,14 @@ func (c *cmd) acceptTask(ctx context.Context, t task.Task) error {
 	if t.PR != "" {
 		merge = a.MergePR
 	}
-	if err := merge(ctx, t); err != nil {
+	if err := merge(ctx, t); errors.Is(err, act.ErrConflict) {
+		why := fmt.Sprintf("Your branch conflicts with %s, which moved on: rebase on %s, resolve the conflicts, run the checks, then say ready again.", t.Base, t.Base)
+		if _, err := c.mutate(ctx, t.ID, func(t task.Task) (task.Task, error) { return t.Reject(why) }); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "%s conflicts with %s: sent back to its worker to rebase\n", t.ID, t.Base)
+		return nil
+	} else if err != nil {
 		return err
 	}
 	_, err = c.mutate(ctx, t.ID, task.Task.Accept)

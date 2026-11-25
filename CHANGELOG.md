@@ -24,6 +24,9 @@ What changed for someone using the plugin. Dates are release dates.
   is only for failed or waiting tasks.
 - A change's shape (`.docket/shape.md`), drawn by the worker and checked by
   the reviewer, folded in the task's view.
+- Accept heals what it can: it rebases on a base that moved on, sends
+  conflicts back to the worker, and merges into a base that isn't checked out.
+  It names your uncommitted files when they are in the way.
 - `review.rules`: what every reviewer checks besides the task, in Settings.
 - Restarting a failed task talks to its worker when it still runs, instead of
   failing on "name taken". Errors no longer quote a worker's whole brief.

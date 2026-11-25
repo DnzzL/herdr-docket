@@ -64,7 +64,7 @@ question.
 docket add "Cache the portal lists" --prompt "5 min TTL, with a test" --start auto
 docket ls                       # this repo's tasks (--all: every repo)
 docket show FP-12               # state, status, findings, proof
-docket accept FP-12             # fast-forward the base branch, remove the worktree
+docket accept FP-12             # merge into the base branch, remove the worktree
 docket reject FP-12 "also handle the empty list"
 docket start FP-13 --next       # a todo or failed task, ahead of the queue
 docket cancel FP-14             # stops its agents, removes its worktree (kept if it has uncommitted changes)
@@ -103,6 +103,15 @@ Captain tab) to a terminal that has a parent. Each run, `tick`:
 - wakes the captain of each repo whose autopilot is on.
 
 When herdr-core can't be asked, `tick` reports an error and changes nothing.
+
+## Accept
+
+Accepting brings the base branch to the task's work and removes its worktree.
+If the base moved on, docket replays the work on it first (a rebase); if that
+conflicts, the task goes back to its worker to rebase and resolve. A base that
+isn't checked out moves without touching your checkout. Uncommitted changes in
+your checkout are never touched: when the merge would overwrite some, accept
+names them and stops.
 
 ## Merge: ask, checks or auto
 
