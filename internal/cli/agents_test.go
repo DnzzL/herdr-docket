@@ -117,3 +117,13 @@ func TestAnotherAgentDropsTheDefaultModel(t *testing.T) {
 		t.Fatalf("review model: %+v", s["review.model"])
 	}
 }
+
+func TestWorkerIsAskedForScreenshotsOffProduction(t *testing.T) {
+	e := newEnv(t)
+	e.add("x", "--start", "auto")
+	for _, want := range []string{"before and after", "never production"} {
+		if !strings.Contains(e.hcLog(), want) {
+			t.Errorf("brief lacks %q", want)
+		}
+	}
+}

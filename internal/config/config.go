@@ -119,6 +119,7 @@ func Default() Config {
 // Load reads the file at path over the defaults. A missing file is the defaults.
 func Load(path, home string) (Config, error) {
 	c := Default()
+	c.Worktrees = Expand(c.Worktrees, home) // with no file too
 	md, err := toml.DecodeFile(path, &c)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, nil

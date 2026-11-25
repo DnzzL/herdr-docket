@@ -337,3 +337,29 @@ func TestCancelRemovesACleanWorktreeAndKeepsUnmergedWork(t *testing.T) {
 	}
 	e.wantState(dirty.ID, "cancelled")
 }
+
+func TestWorktreesUnderHomeWithoutAConfigFile(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	home := filepath.Join(e.dir, "home")
+	t.Setenv("HOME", home)
+	vars := map[string]string{"DOCKET_CONFIG": filepath.Join(e.dir, "none.toml")}
+	id := strings.TrimSpace(e.ok(vars, "add", "--repo", e.repo, "x", "--start", "auto"))
+	tk := e.show(id)
+	if want := filepath.Join(home, ".herdr", "worktrees"); !strings.HasPrefix(tk.Worktree, want) {
+		t.Fatalf("worktree %q, want under %s", tk.Worktree, want)
+	}
+}
+
+func TestAWorktreeAlreadyAtItsPathIsReused(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	old := e.show(e.add("Cache", "--start", "auto"))
+	if err := os.Remove(e.db); err != nil { // a reset database: ids start again
+		t.Fatal(err)
+	}
+	again := e.show(e.add("Cache", "--start", "auto"))
+	if again.State != "running" || again.Worktree != old.Worktree {
+		t.Fatalf("got %+v, want running in %s", again, old.Worktree)
+	}
+}

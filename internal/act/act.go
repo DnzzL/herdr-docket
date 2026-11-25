@@ -87,6 +87,9 @@ func (a Act) Prepare(ctx context.Context, t task.Task) (task.Task, error) {
 	if err := os.MkdirAll(filepath.Dir(t.Worktree), 0o755); err != nil {
 		return t, err
 	}
+	if _, err := os.Stat(t.Worktree); err == nil {
+		return t, excludeDocketDir(ctx, t.Repo) // already there, from an earlier run
+	}
 	args := []string{"worktree", "add", "-b", t.Branch, t.Worktree, base}
 	if _, err := git(ctx, t.Repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+t.Branch); err == nil {
 		args = []string{"worktree", "add", t.Worktree, t.Branch} // a retry: keep its commits
@@ -455,7 +458,8 @@ func (a Act) workerBrief(t task.Task) string {
 Report with docket (already set up for you):
 - At the start and at each step: %[1]s status "<what you're doing now, at most 40 characters>"
 - If something blocks you or the task is unclear: set your status to why, ask in this chat and wait.
-- Run the project's checks before you say you're done.%[2]s
+- Run the project's checks before you say you're done.
+- If you change what people see: screenshot it before and after, from a local or preview run, never production, and put both in the proof. If you can't, say why under "Not proven".%[2]s
 - When done, write .docket/proof.md in your folder, in Markdown: what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked. Then run: %[1]s ready --proof .docket/proof.md
 `, a.Docket, a.prStep())
 	if s := strings.TrimSpace(a.Cfg.Task.Setup); s != "" {

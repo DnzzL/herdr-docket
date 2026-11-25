@@ -19,6 +19,9 @@ What changed for someone using the plugin. Dates are release dates.
 - A `docket` layout with Files, Changes, Tasks, Proofs and Automations tabs.
 - Settings from the panel (⚙) or `docket settings`: everywhere, or overridden
   per repo. Choosing an agent without a model uses that agent's own default.
+- Workers screenshot visible changes before and after, never on production.
+- Without a config file, worktrees now go to `~/.herdr/worktrees`, not a
+  folder named `~` inside the repo.
 - `docket cancel` removes the task's worktree, and its branch when nothing on
   it is unmerged.
 - The Captain button opens the captain as the space's first tab.

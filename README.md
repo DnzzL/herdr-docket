@@ -240,7 +240,8 @@ review.rounds = 2
 - Images referenced relatively from a proof may not render in the panel.
 - A cancelled task with unmerged commits keeps its branch, and a failed task
   keeps its worktree until it is cancelled. Resetting the database restarts
-  task ids: a new task with an old one's id and title reuses that kept branch.
+  task ids: a new task with an old one's id and title reuses that kept
+  branch and worktree.
 - The settings screen on Everywhere doesn't say which repos set their own.
 - Only `claude` has run end to end. `pi` started and received its brief, but
   its only provider was out of quota.
