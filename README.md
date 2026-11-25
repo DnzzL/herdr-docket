@@ -4,8 +4,12 @@
 
 Each task gets its own git worktree and its own agent (Claude Code, pi, Codex,
 or any CLI you configure). A second agent reviews the work. You read a proof
-in Markdown and press Accept, which merges it. A Tasks panel in herdr-app shows
-everything, and any conversation is one click away.
+in Markdown and its diff, then press Accept, which merges it. A Tasks panel in
+herdr-app shows everything, and any conversation is one click away.
+
+A task's Changes list each file against the base branch, folded, with
+lockfiles marked generated. After a fix round, "Since last review" shows only
+what the worker changed since the previous ready.
 
 ```text
 todo ──start──▶ queued ──free slot──▶ running ──ready──▶ review ──pass──▶ ready ──accept──▶ done

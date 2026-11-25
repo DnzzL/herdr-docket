@@ -345,6 +345,9 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 		if t.Proof, err = a.KeepProof(t, t.Proof); err != nil {
 			return t, err
 		}
+		if head := a.Head(ctx, t); head != "" {
+			t.Heads = append(t.Heads, head)
+		}
 		if t, err = a.Publish(ctx, t); err != nil {
 			return t, err
 		}
@@ -403,7 +406,7 @@ func (c *cmd) save(ctx context.Context, done task.Task, actErr error) ([]change,
 			return err
 		}
 		t.Terminal, t.Reviewer, t.Proof = done.Terminal, done.Reviewer, done.Proof
-		t.Worktree, t.Branch, t.Base, t.PR = done.Worktree, done.Branch, done.Base, done.PR
+		t.Worktree, t.Branch, t.Base, t.PR, t.Heads = done.Worktree, done.Branch, done.Base, done.PR, done.Heads
 		old := t
 		if actErr != nil {
 			if f, ferr := t.Fail(actErr.Error()); ferr == nil {

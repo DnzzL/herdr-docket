@@ -397,3 +397,20 @@ func TestAFailedCommandSaysWhatFailedBriefly(t *testing.T) {
 		t.Fatalf("%d chars: %s", len(tk.Status), tk.Status)
 	}
 }
+
+func TestEachReadyRecordsTheBranchHead(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.config("[review]\non = false\n")
+	tk := e.show(e.add("x", "--start", "auto"))
+	e.commit(tk.Worktree, "a.txt", "1")
+	e.ok(worker(tk.ID), "ready", "--proof", e.proofIn(tk.Worktree))
+	first := e.git(tk.Worktree, "rev-parse", "HEAD")
+	e.ok(nil, "reject", tk.ID, "more")
+	e.commit(tk.Worktree, "b.txt", "2")
+	e.ok(worker(tk.ID), "ready", "--proof", e.proofIn(tk.Worktree))
+	second := e.git(tk.Worktree, "rev-parse", "HEAD")
+	if got := e.show(tk.ID).Heads; len(got) != 2 || got[0] != first || got[1] != second {
+		t.Fatalf("heads %v, want [%s %s]", got, first, second)
+	}
+}

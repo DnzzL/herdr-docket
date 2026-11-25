@@ -45,7 +45,8 @@ keeps a copy outside the worktree.
 
 **Needs you**:
 A task waiting on the person: ready (accept it), failed, or its agent waiting
-for a reply.
+for a reply. The panel shows ready tasks apart, in green: only failed and
+waiting tasks are red.
 
 **Tick**:
 Recovery: it fails tasks whose agent has ended and starts queued tasks in free

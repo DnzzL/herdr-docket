@@ -141,6 +141,7 @@ type task struct {
 	Proof    string    `json:"proof"`
 	Findings []finding `json:"findings"`
 	Feedback []string  `json:"feedback"`
+	Heads    []string  `json:"heads"`
 }
 
 func (e *env) show(id string) task {

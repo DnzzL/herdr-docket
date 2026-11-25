@@ -2,10 +2,11 @@
 // task's machine; this mod keeps no task state of its own.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
-import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props } from "herdr";
+import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings } from "herdr";
 
 const GROUPS = [
   ["needs", "Needs you"],
+  ["ready", "Ready"],
   ["running", "Running"],
   ["queued", "Queued"],
   ["todo", "To do"],
@@ -16,6 +17,10 @@ const DONE_SHOWN = 20;
 // A task's terminal as this window names it: remote ones carry their machine.
 const addr = (t, term) => (term ? (t.machine ? `${t.machine}/${term}` : term) : null);
 const base = (p) => (p ?? "").split("/").filter(Boolean).pop() ?? "";
+
+// Lockfiles and generated files: listed, but nobody reads them line by line.
+const GENERATED = /(^|\/)(bun\.lockb?|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|Cargo\.lock|go\.sum|uv\.lock|poetry\.lock|flake\.lock)$|\.min\.(js|css)$|\.snap$/;
+const DIFF_SHOWN = 300; // lines of one file's diff before "Show all"
 
 // An error can quote a whole command: keep the panel readable.
 const short = (s) => (s.length > 240 ? s.slice(0, 240) + "…" : s);
@@ -35,6 +40,8 @@ export default class Docket extends View {
     this.scope = "space";   // "space" | "all"
     this.open = null;       // id of the task shown in detail, with its machine
     this.proof = {};        // proof path → its Markdown
+    this.diff = {};         // diff key → { files: [{ path, add, del }], lines: { path → lines }, all: { path → true } }
+    this.since = "all";     // the diff shown: "all" since the base, or "last" since the last review
     this.folded = { done: true };
     this.busy = "";
     this.message = "";
@@ -368,7 +375,11 @@ export default class Docket extends View {
     return st === "blocked" || st === "error" ? "reply" : null;
   }
 
+  // Red means broken or blocked; a task to accept is good news.
+  alarm(t) { const n = this.needs(t); return n === "failed" || n === "reply"; }
+
   group(t) {
+    if (t.state === "ready") return "ready";
     if (this.needs(t)) return "needs";
     if (t.state === "running" || t.state === "review") return "running";
     if (t.state === "queued") return "queued";
@@ -417,12 +428,14 @@ export default class Docket extends View {
   }
 
   header(t) {
-    const needs = this.tasks.filter((x) => this.needs(x)).length;
+    const needs = this.tasks.filter((x) => this.alarm(x)).length;
+    const ready = this.tasks.filter((x) => x.state === "ready").length;
     return v_flex().px(12).pt(12).pb(8).gap(8).border_b_1().border_color(t.border)
       .child(h_flex().items_center().justify_between()
         .child(h_flex().gap(8).items_center()
           .child(div().text_size(15).font_semibold().child("Tasks"))
-          .when(needs > 0, (el) => el.child(div().px(7).rounded(9).bg(t.blocked).text_color(t.background).text_size(11.5).child(String(needs)))))
+          .when(needs > 0, (el) => el.child(div().px(7).rounded(9).bg(t.blocked).text_color(t.background).text_size(11.5).child(String(needs))))
+          .when(ready > 0, (el) => el.child(div().px(7).rounded(9).bg(t.ansi2).text_color(t.background).text_size(11.5).child(`${ready} ready`))))
         .child(h_flex().gap(6)
           .child(this.button("dk-prefs", "⚙", false, (_e, cx) => this.openPrefs(cx, "everywhere"), t))
           .child(this.button("dk-add", "+ Add", false, (_e, cx) => this.startForm(cx), t))))
@@ -457,8 +470,7 @@ export default class Docket extends View {
   }
 
   dot(task, t) {
-    const n = this.needs(task);
-    const color = n ? t.blocked : task.state === "done" ? t.done : task.state === "running" || task.state === "review" ? t.working : t.dim;
+    const color = task.state === "ready" ? t.ansi2 : this.alarm(task) ? t.blocked : task.state === "done" ? t.done : task.state === "running" || task.state === "review" ? t.working : t.dim;
     return div().w(9).h(9).mt(5).rounded(5).flex_none().bg(color);
   }
 
@@ -492,6 +504,88 @@ export default class Docket extends View {
     });
   }
 
+  // ---- changes: the task's branch against its base, or since its last review ----
+
+  range(task) {
+    const h = task.heads ?? [];
+    return this.since === "last" && h.length > 1 ? `${h[h.length - 2]}..${task.branch}` : `${task.base}...${task.branch}`;
+  }
+
+  diffKey(task) { return `${task.machine}:${task.id}:${this.range(task)}@${task.updated}`; }
+
+  loadDiff(task, cx) {
+    const key = this.diffKey(task);
+    if (key in this.diff) return;
+    const d = this.diff[key] = { files: null, lines: {}, all: {} };
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("git", ["diff", "--numstat", "--no-renames", this.range(task)], { cwd: task.repo, on: task.machine || null, timeout: 10000 });
+        if (r.code !== 0) throw new Error(r.stderr.trim());
+        d.files = r.stdout.split("\n").filter(Boolean).map((l) => {
+          const [add, del, path] = l.split("\t");
+          return { path, add: add === "-" ? 0 : +add, del: del === "-" ? 0 : +del, binary: add === "-" };
+        });
+      } catch (e) { d.error = String(e.message ?? e); d.files = []; }
+      cx.notify();
+    });
+  }
+
+  loadFile(task, path, cx) {
+    const d = this.diff[this.diffKey(task)];
+    if (!d || path in d.lines) return;
+    d.lines[path] = null;
+    cx.spawn(async (cx) => {
+      const r = await exec("git", ["diff", "--no-color", "--no-ext-diff", this.range(task), "--", path], { cwd: task.repo, on: task.machine || null, timeout: 10000 }).catch(() => null);
+      const all = (r?.stdout ?? "").split("\n");
+      const first = all.findIndex((l) => l.startsWith("@@"));
+      d.lines[path] = first < 0 ? ["No text diff"] : all.slice(first);
+      cx.notify();
+    });
+  }
+
+  changes(task, t, cx) {
+    this.loadDiff(task, cx);
+    const d = this.diff[this.diffKey(task)];
+    const reviewed = (task.heads ?? []).length > 1;
+    const view = v_flex().gap(4)
+      .when(reviewed, (el) => el.child(h_flex().gap(4).pb(4)
+        .child(this.chip("dk-since-all", "Everything", this.since === "all", (_e, cx) => { this.since = "all"; cx.notify(); }, t))
+        .child(this.chip("dk-since-last", "Since last review", this.since === "last", (_e, cx) => { this.since = "last"; cx.notify(); }, t))));
+    if (!d?.files) return view.child(div().text_color(t.dim).child("Loading…"));
+    if (d.error) return view.child(div().text_size(12).text_color(t.blocked).child(short(d.error)));
+    if (!d.files.length) return view.child(div().text_color(t.dim).child("No changes yet."));
+    const add = d.files.reduce((s, f) => s + f.add, 0), del = d.files.reduce((s, f) => s + f.del, 0);
+    view.child(div().text_size(11.5).text_color(t.dim).child(`${d.files.length} files · +${add} −${del}`));
+    for (const f of d.files) {
+      const key = `${this.diffKey(task)}:${f.path}`;
+      const open = this.unfolded?.[key];
+      const lockfile = GENERATED.test(f.path);
+      view.child(h_flex().id(`dk-df-${f.path}`).gap(8).py(3).px(6).rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { (this.unfolded ??= {})[key] = !open; if (!open) this.loadFile(task, f.path, cx); cx.notify(); })
+        .child(div().w(10).text_color(t.dim).child(open ? "⌄" : "›"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).child(f.path))
+        .when(lockfile, (el) => el.child(div().text_size(11).text_color(t.dim).child("generated")))
+        .when(f.binary, (el) => el.child(div().text_size(11).text_color(t.dim).child("binary")))
+        .when(f.add > 0, (el) => el.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`)))
+        .when(f.del > 0, (el) => el.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`))));
+      if (!open) continue;
+      const lines = d.lines[f.path];
+      if (!lines) { view.child(div().pl(24).text_color(t.dim).child("Loading…")); continue; }
+      const cut = !d.all[f.path] && lines.length > DIFF_SHOWN;
+      view.child(v_flex().id(`dk-dl-${f.path}`).rounded(6).bg(t.background).py(4).overflow_x_scrollbar()
+        .font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
+        .children((cut ? lines.slice(0, DIFF_SHOWN) : lines).map((l, i) => {
+          const k = l[0];
+          return div().id(`dk-dln-${i}`).px(8).whitespace_nowrap()
+            .when(k === "+", (e) => e.bg(t.ansi2 + "18")).when(k === "-", (e) => e.bg(t.ansi1 + "18"))
+            .when(k === "@", (e) => e.text_color(t.dim)).child(l || " ");
+        }))
+        .when(cut, (el) => el.child(div().id(`dk-dall-${f.path}`).px(8).pt(4).text_color(t.accent).cursor_pointer()
+          .on_click((_e, cx) => { d.all[f.path] = true; cx.notify(); }).child(`Show all ${lines.length} lines`))));
+    }
+    return view;
+  }
+
   detail(task, t, cx) {
     const m = task.machine;
     const term = addr(task, task.terminal);
@@ -519,7 +613,9 @@ export default class Docket extends View {
       .child(div().text_size(15).font_semibold().child(task.title))
       .child(div().pt(2).text_size(11.5).text_color(t.dim)
         .child([task.id, task.state, base(task.repo), task.branch, task.machine].filter(Boolean).join(" · ")))
-      .when(Boolean(n), (el) => el.child(div().mt(8).px(9).py(6).rounded(7).bg(t.raised).text_color(t.blocked)
+      .when(Boolean(task.pr), (el) => el.child(div().id("dk-pr").pt(6).text_color(t.accent).cursor_pointer()
+        .on_click(() => exec("open", [task.pr]).catch(() => {})).child("Pull request ↗")))
+      .when(Boolean(n), (el) => el.child(div().mt(8).px(9).py(6).rounded(7).bg(t.raised).text_color(n === "accept" ? t.foreground : t.blocked)
         .child({ accept: "Ready: read the proof, then accept or send it back.", failed: `Failed: ${short(task.status)}`, reply: "The agent waits for your reply: open the conversation." }[n])))
       .child(div().pt(10).child(actions))
       .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(short(this.message))));
@@ -549,6 +645,7 @@ export default class Docket extends View {
         .child(div().p(10).rounded(8).bg(t.background)
           .child(TextView.markdown(`dk-proof-${task.id}`, this.proof[this.proofKey(task)] ?? "Loading…").selectable(true)));
     }
+    if (task.branch && task.base) body.child(section("Changes")).child(this.changes(task, t, cx));
     if (task.prompt) {
       body.child(section("Asked")).child(TextView.markdown(`dk-prompt-${task.id}`, task.prompt).selectable(true));
     }

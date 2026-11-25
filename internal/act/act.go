@@ -325,6 +325,15 @@ func (a Act) Kill(ctx context.Context, addr string) {
 	}
 }
 
+// Head is the commit the task's branch is at, or "" outside git.
+func (a Act) Head(ctx context.Context, t task.Task) string {
+	if t.Branch == "" {
+		return ""
+	}
+	head, _ := git(ctx, t.Worktree, "rev-parse", "HEAD")
+	return head
+}
+
 // Discard removes a cancelled task's worktree, and its branch when nothing on
 // it is unmerged. Uncommitted work keeps the worktree: the error says where.
 func (a Act) Discard(ctx context.Context, t task.Task) error {
