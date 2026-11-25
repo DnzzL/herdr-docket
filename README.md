@@ -34,9 +34,15 @@ running/review ──agent ended (tick)──▶ failed ──start──▶ que
 
 ```bash
 go install github.com/DnzzL/herdr-docket/cmd/docket@latest   # or: go build -o ~/.local/bin/docket ./cmd/docket
-ln -s "$PWD/mod/docket" ~/.config/herdr-app/mods/docket          # the Tasks panel (docks on the right)
-cp herdr/docket-captain.md ~/.config/herdr-core/templates/       # the captain template
+for m in docket docket-artifacts docket-tabs; do ln -s "$PWD/mod/$m" ~/.config/herdr-app/mods/$m; done
+ln -s "$PWD/layouts/docket.json" ~/.config/herdr-app/layouts/docket.json
+herdr-app do layout.switch '{"name":"docket"}'   # Files · Changes · Tasks · Proofs on the right
 ```
+
+The `docket` layout is herdr's `main` with a right-hand panel and four tabs:
+Files, Changes, Tasks and Proofs. Proofs lists every task's proof, newest
+first. Instead of the layout, you can open `docket` and `docket-artifacts`
+from the command palette.
 
 Each machine that runs tasks needs `docket` on its PATH, `hc` and `git`.
 
@@ -56,8 +62,9 @@ docket start FP-13 --next       # a todo or failed task, ahead of the queue
 docket cancel FP-14             # stops its agents, keeps its worktree and branch
 ```
 
-Or ask the captain, an agent started from the template:
-`hc run --bg --name captain docket-captain "…"`. It turns requests into tasks.
+Or ask the captain: `docket captain` (the panel's Captain button) starts the
+repo's captain once and prints its terminal. The captain turns what you ask
+for into tasks and never writes code itself.
 
 What workers and reviewers call (docket sets `DOCKET_TASK` and `DOCKET_ROLE`
 for them):
@@ -76,18 +83,59 @@ state, `64` means bad usage.
 
 ## Keep it moving: `tick`
 
-`docket tick` fails tasks whose agent has ended, then starts queued tasks in
-free slots. When herdr-core can't be asked, it reports an error and changes
-nothing. To run it every minute, start it in a kept terminal:
+`docket tick` runs every minute on each machine while the Tasks panel is open
+in herdr-app. Each run, it:
+
+- fails tasks whose agent has ended, and starts queued tasks in free slots;
+- merges ready tasks whose pull request checks passed, when `merge = "checks"`,
+  and sends back those whose checks failed;
+- wakes the captain of each repo whose autopilot is on.
+
+When herdr-core can't be asked, `tick` reports an error and changes nothing.
+To run it without herdr-app open:
 
 ```bash
 hc run --bg --keep --no-parent --name docket-tick -- sh -c 'while :; do docket tick; sleep 60; done'
 ```
 
-Ideas and autopilot are scheduled agents in
-[herdr-automations](https://github.com/DnzzL/herdr-automations). Their prompt
-adds tasks: `docket add … --start manual` for ideas you start yourself, or
-`--start auto` for autopilot.
+## Merge: ask, checks or auto
+
+`merge` in the config decides what happens when a task is ready:
+
+- `ask` (the default): you accept it.
+- `auto`: docket accepts it at once. If the merge fails, the task stays ready
+  and you are notified.
+- `checks`: needs `pr = true`. docket accepts the task once its pull request
+  checks pass, and sends it back to its worker when they fail.
+
+With `pr = true`, docket pushes the task's branch and opens its pull request
+the first time the task is ready, and pushes again each time after that.
+Accepting it squash-merges the pull request on GitHub.
+
+## Autopilot
+
+```bash
+docket autopilot on --every 60m --direction "Ship the login fixes, then stop"
+docket autopilot                 # on/off, direction, last wake, the captain's note
+docket autopilot off
+```
+
+The panel has the same switch and direction under "This space". While
+autopilot is on, docket wakes the repo's captain when its schedule comes due
+and whenever a task becomes ready, done or failed. A captain that is busy gets
+the wake once it is idle, and one that has ended is started again. Each wake
+gives the captain:
+
+- the direction;
+- the state of the queue and what waits on you;
+- its own last note (`docket autopilot note "…"`);
+- the rules, from `[autopilot] rules` in the config. By default: work only
+  through tasks, ask before anything risky, stop after the same failure twice,
+  and start nothing new while 3 tasks wait on you.
+
+When the direction names a stopping goal, the captain turns autopilot off once
+the goal is met. Ideas on a schedule work the same way: a direction like
+"propose 3 ideas as tasks" adds tasks that wait for you to start them.
 
 ## Config: `~/.config/docket/config.toml`
 
@@ -96,6 +144,8 @@ All keys are optional. These are the defaults:
 ```toml
 max_running = 4                    # tasks at once, per repo
 worktrees = "~/.herdr/worktrees"
+pr = false                         # a GitHub pull request per task
+merge = "ask"                      # ask | checks (needs pr) | auto
 
 [worker]
 agent = "claude"
@@ -107,6 +157,14 @@ rounds = 1                         # fix rounds a review may ask for
 must_fix = ["blocker", "major"]
 agent = "claude"
 model = ""
+
+[captain]
+agent = "claude"
+model = ""
+
+[autopilot]
+every = "60m"
+# rules = """…"""                  # what the captain keeps to on every wake
 
 [agents.claude]                    # any harness: its interactive command;
 command = ["claude", "--model", "{model}"]   # the brief is appended last
@@ -128,8 +186,12 @@ review.rounds = 2
 
 ## Known gaps
 
-- Clicks in the panel are not covered by tests. Its rendering was checked by
-  hand, and every button calls a `docket` command that is tested.
+- Clicks in the panels are not covered by tests. Their rendering was checked
+  by hand, and every button calls a `docket` command that is tested.
+- Autopilot and `tick` run only while herdr-app has a Tasks panel open, unless
+  `tick` is started in a kept terminal.
+- Neither a real AI reviewer, a real GitHub pull request nor a real autopilot
+  wake has run yet. Each was checked against a fake `hc` and `gh`.
 - Images referenced relatively from a proof may not render in the panel.
 - A cancelled task keeps its worktree and branch, and nothing cleans them up.
 - Resetting the database restarts task ids. A new task can then collide with

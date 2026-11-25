@@ -1,0 +1,173 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+type pilot struct {
+	On        bool   `json:"on"`
+	Every     string `json:"every"`
+	Direction string `json:"direction"`
+	Captain   string `json:"captain"`
+	Progress  string `json:"progress"`
+	LastWake  string `json:"last_wake"`
+	Pending   []string
+}
+
+func (e *env) pilot() pilot {
+	e.t.Helper()
+	var p pilot
+	if err := json.Unmarshal([]byte(e.ok(nil, "autopilot", "--repo", e.repo, "--json")), &p); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func captain(repo string) map[string]string {
+	return map[string]string{"DOCKET_ROLE": "captain", "DOCKET_REPO": repo}
+}
+
+func TestCaptainIsStartedOnceAndRestartedWhenGone(t *testing.T) {
+	e := newEnv(t)
+	addr := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo))
+	if addr != "t1" || !strings.Contains(e.hcLog(), "--name captain-fp --cwd "+realpath(t, e.repo)) {
+		t.Fatalf("captain %q:\n%s", addr, e.hcLog())
+	}
+	if again := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo)); again != "t1" {
+		t.Fatalf("second call started %q, want the same t1", again)
+	}
+	os.WriteFile(filepath.Join(e.hc, "dead-t1"), nil, 0o644)
+	if again := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo)); again != "t2" {
+		t.Fatalf("after its end: %q, want a new captain", again)
+	}
+}
+
+func TestAutopilotWakesTheCaptainOnScheduleAndOnEvents(t *testing.T) {
+	e := newEnv(t)
+	e.ok(nil, "autopilot", "on", "--repo", e.repo, "--every", "1h", "--direction", "Ship the login fixes")
+	e.ok(nil, "tick") // first wake: starts the captain with the wake in its brief
+	p := e.pilot()
+	if !p.On || p.Captain != "t1" || p.LastWake == "" {
+		t.Fatalf("after first tick: %+v", p)
+	}
+	if !strings.Contains(e.hcLog(), "Direction: Ship the login fixes") {
+		t.Fatalf("no direction in the wake:\n%s", e.hcLog())
+	}
+
+	before := e.hcLog()
+	e.ok(nil, "tick") // not due, nothing happened
+	if d := strings.TrimPrefix(e.hcLog(), before); strings.Contains(d, "send") || strings.Contains(d, "run ") {
+		t.Fatalf("woke without a reason:\n%s", d)
+	}
+
+	id := e.add("x", "--start", "auto", "--review", "off")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	os.WriteFile(filepath.Join(e.hc, "busy-t1"), nil, 0o644)
+	e.ok(nil, "tick") // captain busy: the wake waits
+	if strings.Contains(strings.TrimPrefix(e.hcLog(), before), "send t1") {
+		t.Fatalf("sent to a busy captain")
+	}
+	os.Remove(filepath.Join(e.hc, "busy-t1"))
+	e.ok(nil, "tick")
+	after := strings.TrimPrefix(e.hcLog(), before)
+	if !strings.Contains(after, "send t1 Autopilot wake: FP-1 ready") || !strings.Contains(after, "Waiting on the person: FP-1 ready") {
+		t.Fatalf("event wake missing:\n%s", after)
+	}
+
+	e.ok(captain(realpath(t, e.repo)), "autopilot", "note", "FP-1 shipped; next: rate limits")
+	if p := e.pilot(); p.Progress != "FP-1 shipped; next: rate limits" {
+		t.Fatalf("progress %q", p.Progress)
+	}
+	if _, _, code := e.run(map[string]string{"DOCKET_ROLE": "worker", "DOCKET_REPO": realpath(t, e.repo)}, "autopilot", "note", "x"); code == 0 {
+		t.Fatalf("a worker could write the captain's note")
+	}
+
+	e.ok(nil, "autopilot", "off", "--repo", e.repo, "--every", "1ns") // due at once, yet off
+	before = e.hcLog()
+	os.WriteFile(filepath.Join(e.hc, "dead-t1"), nil, 0o644)
+	e.ok(nil, "tick")
+	if strings.Contains(strings.TrimPrefix(e.hcLog(), before), "--name captain-fp") {
+		t.Fatalf("autopilot off still started a captain")
+	}
+}
+
+func TestMergeAutoAcceptsWhenReady(t *testing.T) {
+	e := newEnv(t)
+	e.config(`merge = "auto"`)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.wantState(id, "done")
+	if _, err := os.Stat(filepath.Join(e.repo, "feature.txt")); err != nil {
+		t.Fatalf("not merged: %v", err)
+	}
+}
+
+func TestMergeAutoLeavesReadyWhenMergeFails(t *testing.T) {
+	e := newEnv(t)
+	e.config(`merge = "auto"`)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.commit(e.repo, "other.txt", "moved on")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.wantState(id, "ready")
+	if !strings.Contains(e.read("notified"), "FP-1 auto-merge failed") {
+		t.Fatalf("not told: %q", e.read("notified"))
+	}
+}
+
+func TestMergeChecksWaitsForCIThenAcceptsOrSendsBack(t *testing.T) {
+	e := newEnv(t)
+	e.config("pr = true\nmerge = \"checks\"\n")
+	e.gitRepo()
+	origin := filepath.Join(e.dir, "origin.git")
+	e.git(e.dir, "init", "-q", "--bare", origin)
+	e.git(e.repo, "remote", "add", "origin", origin)
+	e.git(e.repo, "push", "-q", "origin", "main")
+	checks := filepath.Join(e.hc, "checks")
+
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "v1")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+
+	os.WriteFile(checks, []byte(`[{"name":"test","bucket":"pending"}]`), 0o644)
+	e.ok(nil, "tick")
+	e.wantState(id, "ready")
+
+	os.WriteFile(checks, []byte(`[{"name":"test","bucket":"fail"}]`), 0o644)
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.State != "running" || len(tk.Feedback) != 1 || !strings.Contains(tk.Feedback[0], "test") {
+		t.Fatalf("red checks: %+v", tk)
+	}
+
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	os.WriteFile(checks, []byte(`[{"name":"test","bucket":"pass"}]`), 0o644)
+	e.ok(nil, "tick")
+	e.wantState(id, "done")
+}
+
+func TestMergeChecksNeedsPR(t *testing.T) {
+	e := newEnv(t)
+	e.config(`merge = "checks"`)
+	if _, errs, code := e.run(nil, "ls"); code == 0 || !strings.Contains(errs, "pr = true") {
+		t.Fatalf("exit %d %q", code, errs)
+	}
+}
+
+func realpath(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}

@@ -12,6 +12,11 @@ What changed for someone using the plugin. Dates are release dates.
 - A Tasks panel for herdr-app (`mod/docket`), with the proof rendered as Markdown.
 - Any agent CLI through `[agents.<name>]` in `~/.config/docket/config.toml`.
 - `docket --on <machine>` runs a command on another herdr machine.
+- Autopilot: `docket autopilot on` wakes the repo's captain (`docket captain`)
+  on a schedule and when a task becomes ready, done or failed.
+- `merge = "ask" | "checks" | "auto"` and `pr = true` for a GitHub pull request
+  per task.
+- A `docket` layout with Files, Changes, Tasks and Proofs tabs.
 
 ## v0.4.0 — 2026-11-25
 

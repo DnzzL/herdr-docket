@@ -48,6 +48,9 @@ const usage = `docket - tasks worked by coding agents in herdr
   show <id> [--json]
   accept <id> | reject <id> "<feedback>" | cancel <id>
   tick
+  captain [--repo DIR]
+  autopilot [on|off] [--repo DIR] [--every 60m] [--direction "…"] [--json]
+  autopilot note "<progress>"                          (captain)
   --on MACHINE <command>   run the command on another herdr machine
 
   agents ($DOCKET_TASK, $DOCKET_ROLE):
@@ -169,6 +172,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.byID(ctx, rest, "cancel", task.Task.Cancel)
 	case "tick":
 		return c.tick(ctx, rest)
+	case "captain":
+		return c.captain(ctx, rest)
+	case "autopilot":
+		return c.autopilot(ctx, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return nil
@@ -311,6 +318,9 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 	if err != nil {
 		return t, err
 	}
+	if to == task.Ready || to == task.Done || to == task.Failed {
+		c.markWake(ctx, t.Repo, t.ID+" "+string(to))
+	}
 	if from == task.Running && (to == task.Review || to == task.Ready) {
 		if t.Proof, err = a.KeepProof(t, t.Proof); err != nil {
 			return t, err
@@ -334,7 +344,11 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 		return a.StartReviewer(ctx, t)
 	case to == task.Ready:
 		a.Kill(ctx, t.Reviewer)
-		c.notify(ctx, a, t, "ready to accept")
+		if a.Cfg.Merge != "auto" {
+			c.notify(ctx, a, t, "ready to accept")
+		} else if err := c.acceptTask(ctx, t); err != nil {
+			c.notify(ctx, a, t, "auto-merge failed: "+err.Error())
+		}
 	case to == task.Done:
 		a.Kill(ctx, t.Terminal)
 	case to == task.Cancelled:
@@ -616,6 +630,7 @@ func (c *cmd) tick(ctx context.Context, args []string) error {
 			errs = append(errs, err)
 		}
 	}
+	errs = append(errs, c.checkPRs(ctx, tasks))
 	repos := map[string]bool{}
 	for _, t := range tasks {
 		repos[t.Repo] = true
@@ -625,6 +640,7 @@ func (c *cmd) tick(ctx context.Context, args []string) error {
 		err := c.st.Do(ctx, func(x *store.Tx) (err error) { started, err = c.fill(x, repo); return err })
 		errs = append(errs, err, c.apply(ctx, started))
 	}
+	errs = append(errs, c.wakePilots(ctx))
 	return errors.Join(errs...)
 }
 
@@ -640,6 +656,10 @@ func (c *cmd) accept(ctx context.Context, args []string) error {
 	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { t, err = x.Get(pos[0]); return err }); err != nil {
 		return err
 	}
+	return c.acceptTask(ctx, t)
+}
+
+func (c *cmd) acceptTask(ctx context.Context, t task.Task) error {
 	if _, err := t.Accept(); err != nil {
 		return err
 	}
@@ -656,6 +676,34 @@ func (c *cmd) accept(ctx context.Context, args []string) error {
 	}
 	_, err = c.mutate(ctx, t.ID, task.Task.Accept)
 	return err
+}
+
+// checkPRs accepts ready tasks whose pull request checks passed and sends
+// back those whose checks failed, in repos that merge on checks.
+func (c *cmd) checkPRs(ctx context.Context, tasks []task.Task) error {
+	var errs []error
+	for _, t := range tasks {
+		if t.State != task.Ready || t.PR == "" {
+			continue
+		}
+		a, err := c.actFor(t.Repo)
+		if err != nil || a.Cfg.Merge != "checks" {
+			errs = append(errs, err)
+			continue
+		}
+		verdict, failed, err := a.Checks(ctx, t)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%s: %v", t.ID, err))
+		case verdict == "pass":
+			errs = append(errs, c.acceptTask(ctx, t))
+		case verdict == "fail":
+			why := fmt.Sprintf("CI checks failed on the pull request: %s. Fix them.", strings.Join(failed, ", "))
+			_, err := c.mutate(ctx, t.ID, func(t task.Task) (task.Task, error) { return t.Reject(why) })
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // view is a task as docket prints it: the stored task plus derived fields.

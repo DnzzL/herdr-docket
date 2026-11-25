@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS tasks (
 	data    TEXT NOT NULL              -- the task as JSON
 );
 CREATE INDEX IF NOT EXISTS tasks_repo ON tasks(repo, seq);
+CREATE TABLE IF NOT EXISTS pilots (
+	repo    TEXT PRIMARY KEY,
+	data    TEXT NOT NULL              -- the pilot as JSON
+);
 CREATE TABLE IF NOT EXISTS counters (
 	prefix  TEXT PRIMARY KEY,
 	n       INTEGER NOT NULL
@@ -159,3 +163,61 @@ func (x *Tx) List(repo string) ([]task.Task, error) {
 	}
 	return out, rows.Err()
 }
+
+// Pilot returns repo's autopilot; one never set is off.
+func (x *Tx) Pilot(repo string) (task.Pilot, error) {
+	var data []byte
+	err := x.tx.QueryRowContext(x.ctx, `SELECT data FROM pilots WHERE repo = ?`, repo).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return task.Pilot{}, nil
+	}
+	if err != nil {
+		return task.Pilot{}, fmt.Errorf("store: pilot %s: %v", repo, err)
+	}
+	var p task.Pilot
+	if err := json.Unmarshal(data, &p); err != nil {
+		return task.Pilot{}, fmt.Errorf("store: decode pilot %s: %v", repo, err)
+	}
+	return p, nil
+}
+
+func (x *Tx) PutPilot(repo string, p task.Pilot) error {
+	data, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	_, err = x.tx.ExecContext(x.ctx,
+		`INSERT INTO pilots(repo, data) VALUES(?, ?) ON CONFLICT(repo) DO UPDATE SET data = excluded.data`, repo, data)
+	if err != nil {
+		return fmt.Errorf("store: put pilot %s: %v", repo, err)
+	}
+	return nil
+}
+
+// Pilots returns every repo whose autopilot is on.
+func (x *Tx) Pilots() (map[string]task.Pilot, error) {
+	rows, err := x.tx.QueryContext(x.ctx, `SELECT repo, data FROM pilots`)
+	if err != nil {
+		return nil, fmt.Errorf("store: pilots: %v", err)
+	}
+	defer rows.Close()
+	out := map[string]task.Pilot{}
+	for rows.Next() {
+		var repo string
+		var data []byte
+		if err := rows.Scan(&repo, &data); err != nil {
+			return nil, err
+		}
+		var p task.Pilot
+		if err := json.Unmarshal(data, &p); err != nil {
+			return nil, fmt.Errorf("store: decode pilot %s: %v", repo, err)
+		}
+		if p.On {
+			out[repo] = p
+		}
+	}
+	return out, rows.Err()
+}
+
+// Now is the transaction's clock, in RFC 3339.
+func (x *Tx) Now() string { return x.now }

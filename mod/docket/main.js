@@ -31,6 +31,8 @@ export default class Docket extends View {
     this.filter.on("change", (_e, cx) => cx.notify());
     this.feedback = InputState.new({ placeholder: "What should change?" });
     this.form = null;
+    this.pilot = null;      // the focused space's autopilot, from docket
+    this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
     if (checking()) return;
     this.refresh(cx);
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
@@ -55,10 +57,48 @@ export default class Docket extends View {
         }
       }));
       this.tasks = lists.flat();
+      await this.loadPilot();
       const open = this.openTask();
       if (open) this.loadProof(open, cx); // a new ready brings a new proof
       cx.notify();
     });
+  }
+
+  async loadPilot() {
+    const sp = this.space();
+    if (!sp?.folder) { this.pilot = null; return; }
+    try {
+      const r = await exec("docket", ["autopilot", "--repo", sp.folder, "--json"], { on: sp.machine, timeout: 10000 });
+      const p = r.code === 0 ? JSON.parse(r.stdout) : null;
+      if (p && (!this.pilot || this.pilot.direction !== p.direction)) this.direction.set_value(p.direction ?? "");
+      this.pilot = p ? { ...p, machine: sp.machine ?? "" } : null;
+    } catch { this.pilot = null; }
+  }
+
+  pilotRow(t) {
+    const p = this.pilot;
+    if (!p || this.scope !== "space") return null;
+    const args = (verb) => ["autopilot", verb, "--repo", p.repo];
+    const row = v_flex().gap(6).pt(2)
+      .child(h_flex().gap(6).items_center()
+        .child(this.chip("dk-pilot", p.on ? "● Autopilot on" : "○ Autopilot off", p.on,
+          (_e, cx) => this.act(cx, p.machine, args(p.on ? "off" : "on")), t))
+        .child(div().flex_1())
+        .child(this.button("dk-captain", "Captain", false, (_e, cx) => {
+          cx.spawn(async (cx) => {
+            const r = await exec("docket", ["captain", "--repo", p.repo], { on: p.machine || null, timeout: 60000 }).catch((e) => ({ code: 1, stderr: String(e) }));
+            if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
+            const a = r.stdout.trim();
+            run("terminal.keep", { terminal: p.machine ? `${p.machine}/${a}` : a });
+          });
+        }, t)));
+    if (!p.on) return row;
+    return row
+      .child(h_flex().gap(6)
+        .child(Input.new(this.direction).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
+        .child(this.button("dk-dir", "Set", false, (_e, cx) => this.act(cx, p.machine, ["autopilot", "on", "--repo", p.repo, "--direction", this.direction.value().trim() || " "]), t)))
+      .child(div().text_size(11.5).text_color(t.dim).truncate()
+        .child([`every ${p.every}`, p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")));
   }
 
   tick() {
@@ -156,6 +196,8 @@ export default class Docket extends View {
       .child(h_flex().gap(4)
         .child(this.chip("dk-space", "This space", this.scope === "space", (_e, cx) => { this.scope = "space"; cx.notify(); }, t))
         .child(this.chip("dk-all", "All", this.scope === "all", (_e, cx) => { this.scope = "all"; cx.notify(); }, t)))
+      .when(Boolean(this.pilotRow(t)), (el) => el.child(this.pilotRow(t)))
+      .when(Boolean(this.message) && !this.open && !this.form, (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.message)))
       .when(Boolean(this.errors[""]), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`docket: ${this.errors[""]}`)));
   }
 

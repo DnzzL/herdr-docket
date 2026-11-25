@@ -126,15 +126,17 @@ func excludeDocketDir(ctx context.Context, repo string) error {
 }
 
 // launch starts an agent in a hidden hc terminal and returns its address.
-func (a Act) launch(ctx context.Context, t task.Task, role, name, agent, model, brief string) (string, error) {
+func (a Act) launch(ctx context.Context, cwd, name, role string, extra []string, labels []string, agent, model, brief string) (string, error) {
 	argv, err := a.Cfg.Argv(agent, model)
 	if err != nil {
 		return "", err
 	}
-	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify",
-		"--name", name, "--cwd", t.Worktree,
-		"--label", "docket.task=" + t.ID, "--label", "docket.role=" + role,
-		"--", "env", "DOCKET_TASK=" + t.ID, "DOCKET_ROLE=" + role}
+	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify", "--name", name, "--cwd", cwd}
+	for _, l := range append(labels, "docket.role="+role) {
+		args = append(args, "--label", l)
+	}
+	args = append(args, "--", "env", "DOCKET_ROLE="+role)
+	args = append(args, extra...)
 	args = append(args, a.Env...)
 	args = append(args, argv...)
 	args = append(args, brief)
@@ -147,6 +149,28 @@ func (a Act) launch(ctx context.Context, t task.Task, role, name, agent, model, 
 		return "", fmt.Errorf("hc run: no address in %q", out)
 	}
 	return r.Address, nil
+}
+
+func (a Act) launchFor(ctx context.Context, t task.Task, role, name, agent, model, brief string) (string, error) {
+	return a.launch(ctx, t.Worktree, name, role, []string{"DOCKET_TASK=" + t.ID},
+		[]string{"docket.task=" + t.ID}, agent, model, brief)
+}
+
+// StartCaptain starts repo's captain with its brief, then note if any.
+func (a Act) StartCaptain(ctx context.Context, repo, prefix, note string) (string, error) {
+	brief := captainBrief(a.Docket)
+	if note != "" {
+		brief += "\n\n" + note
+	}
+	return a.launch(ctx, repo, "captain-"+strings.ToLower(prefix), "captain",
+		[]string{"DOCKET_REPO=" + repo}, []string{"docket.repo=" + repo},
+		a.Cfg.Captain.Agent, a.Cfg.Captain.Model, brief)
+}
+
+// Send types text into the terminal at addr and presses enter.
+func (a Act) Send(ctx context.Context, addr, text string) error {
+	_, err := run(ctx, "", "hc", "send", addr, text)
+	return err
 }
 
 // StartWorker starts the task's worker with its brief, plus note if any.
@@ -162,7 +186,7 @@ func (a Act) StartWorker(ctx context.Context, t task.Task, note string) (task.Ta
 	if note != "" {
 		brief += "\n\n" + note
 	}
-	addr, err := a.launch(ctx, t, "worker", strings.ToLower(t.ID), agent, model, brief)
+	addr, err := a.launchFor(ctx, t, "worker", strings.ToLower(t.ID), agent, model, brief)
 	if err != nil {
 		return t, err
 	}
@@ -188,7 +212,7 @@ func (a Act) Tell(ctx context.Context, t task.Task, note string) (task.Task, err
 
 func (a Act) StartReviewer(ctx context.Context, t task.Task) (task.Task, error) {
 	name := fmt.Sprintf("%s-review-%d", strings.ToLower(t.ID), t.Round)
-	addr, err := a.launch(ctx, t, "reviewer", name, a.Cfg.Review.Agent, a.Cfg.Review.Model, a.reviewerBrief(t))
+	addr, err := a.launchFor(ctx, t, "reviewer", name, a.Cfg.Review.Agent, a.Cfg.Review.Model, a.reviewerBrief(t))
 	if err != nil {
 		return t, err
 	}
@@ -196,23 +220,66 @@ func (a Act) StartReviewer(ctx context.Context, t task.Task) (task.Task, error) 
 	return t, nil
 }
 
-// Alive reports whether the terminal at addr still runs its program. A
-// terminal herdr-core doesn't know (exit 3) or that finished is not alive;
-// any other failure (hc missing, core down) is an error, never a death.
+// Alive reports whether the terminal at addr still runs its program.
 func (a Act) Alive(ctx context.Context, addr string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "hc", "get", addr, "--json")
-	out, err := cmd.Output()
+	alive, _, err := a.State(ctx, addr)
+	return alive, err
+}
+
+// State reports whether the terminal at addr runs its program and whether
+// its agent is busy (working, or waiting on someone). A terminal herdr-core
+// doesn't know (exit 3) or that finished is not alive; any other failure (hc
+// missing, core down) is an error, never a death.
+func (a Act) State(ctx context.Context, addr string) (alive, busy bool, err error) {
+	out, err := exec.CommandContext(ctx, "hc", "get", addr, "--json").Output()
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 3 {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("hc get %s: %v", addr, err)
+		return false, false, fmt.Errorf("hc get %s: %v", addr, err)
 	}
-	var r struct{ State string }
+	var r struct {
+		State  string
+		Status *struct{ State string }
+	}
 	if err := json.Unmarshal(out, &r); err != nil {
-		return false, fmt.Errorf("hc get %s: %v", addr, err)
+		return false, false, fmt.Errorf("hc get %s: %v", addr, err)
 	}
-	return r.State == "live", nil
+	busy = r.Status != nil && (r.Status.State == "working" || r.Status.State == "blocked")
+	return r.State == "live", busy, nil
+}
+
+// Checks reads the task's pull request checks: "pass" (all passed or none
+// exist), "fail" with the failed names, or "pending".
+func (a Act) Checks(ctx context.Context, t task.Task) (string, []string, error) {
+	out, err := run(ctx, t.Repo, "gh", "pr", "checks", t.PR, "--json", "name,bucket")
+	if err != nil {
+		if strings.Contains(err.Error(), "no checks reported") {
+			return "pass", nil, nil
+		}
+		return "", nil, err
+	}
+	var checks []struct{ Name, Bucket string }
+	if err := json.Unmarshal([]byte(out), &checks); err != nil {
+		return "", nil, fmt.Errorf("gh pr checks: %v", err)
+	}
+	var failed []string
+	pending := false
+	for _, c := range checks {
+		switch c.Bucket {
+		case "fail", "cancel":
+			failed = append(failed, c.Name)
+		case "pending":
+			pending = true
+		}
+	}
+	switch {
+	case len(failed) > 0:
+		return "fail", failed, nil
+	case pending:
+		return "pending", nil, nil
+	}
+	return "pass", nil, nil
 }
 
 // Kill ends the terminal at addr; one already gone is fine.
@@ -377,4 +444,19 @@ func levels(ls []task.Level) string {
 		s = append(s, string(l))
 	}
 	return strings.Join(s, " or ")
+}
+
+func captainBrief(cli string) string {
+	return fmt.Sprintf(`You are the captain of this repo's docket queue. You never write code yourself:
+workers do, one per task, each in its own git worktree, started and reviewed by docket.
+
+- Turn what the person asks for into tasks: %[1]s add "<short title>" --prompt "<everything a worker needs: goal, constraints, how to check it>"
+  One task per change that can be reviewed and merged on its own. --start auto starts it when a slot is free,
+  --start next puts it first, no --start keeps it as an idea the person starts later.
+  --agent pi|claude|codex --model <m> only when the task calls for one.
+- See the queue: %[1]s ls, one task: %[1]s show <id>. A task that needs the person shows "needs you".
+- A worker that asks a question waits in its own terminal: tell the person, or answer it with
+  hc send <its terminal> "<answer>" when it is yours to answer.
+- Never accept, reject or cancel for the person unless they say so.
+- Asked for ideas: add a few as tasks without --start, each with a clear prompt, and say which you'd start first.`, cli)
 }

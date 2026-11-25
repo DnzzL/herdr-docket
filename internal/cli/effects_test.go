@@ -69,7 +69,7 @@ func TestWorkerStartsInItsOwnWorktreeWithItsBrief(t *testing.T) {
 	log := e.hcLog()
 	for _, want := range []string{
 		"run --bg --json --no-parent --no-notify --name fp-1 --cwd " + tk.Worktree,
-		"--label docket.role=worker -- env DOCKET_TASK=FP-1 DOCKET_ROLE=worker DOCKET_DB=" + e.db,
+		"--label docket.task=FP-1 --label docket.role=worker -- env DOCKET_ROLE=worker DOCKET_TASK=FP-1 DOCKET_DB=" + e.db,
 		"claude You work on docket task FP-1: Cache the lists", // no model: no --model flag
 		"Use a 5 min TTL",
 		"/opt/docket ready --proof .docket/proof.md",

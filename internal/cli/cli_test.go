@@ -37,7 +37,9 @@ run)
 get)
   [ -e "$FAKEHC/down" ] && { echo "core not running" >&2; exit 1; }
   [ -e "$FAKEHC/gone-$2" ] && { echo '{"error":{"kind":"not_found"}}'; exit 3; }
-  if [ -e "$FAKEHC/dead-$2" ]; then echo '{"state":"finished"}'; else echo '{"state":"live"}'; fi ;;
+  if [ -e "$FAKEHC/dead-$2" ]; then echo '{"state":"finished"}'
+  elif [ -e "$FAKEHC/busy-$2" ]; then echo '{"state":"live","status":{"state":"working"}}'
+  else echo '{"state":"live","status":{"state":"idle"}}'; fi ;;
 esac
 `
 
@@ -46,6 +48,7 @@ esac
 const fakeGH = `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKEHC/gh.log"
 [ "$1 $2" = "pr create" ] && echo "https://github.com/acme/portal/pull/7"
+if [ "$1 $2" = "pr checks" ]; then cat "$FAKEHC/checks" 2>/dev/null || echo '[]'; fi
 exit 0
 `
 

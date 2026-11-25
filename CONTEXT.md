@@ -50,3 +50,14 @@ for a reply.
 **Tick**:
 Recovery: it fails tasks whose agent has ended and starts queued tasks in free
 slots.
+
+**Autopilot**:
+A repo's switch that wakes its captain on a schedule and on task events
+(ready, done, failed), with a direction, the rules and the captain's own note.
+
+**Wake**:
+One delivery to the captain. It waits while the captain is busy.
+
+**Merge**:
+What happens to a ready task: ask (the person accepts), checks (it is accepted
+once its pull request checks pass) or auto (it is accepted at once).
