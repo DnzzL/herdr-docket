@@ -61,13 +61,13 @@ func TestSettingsShapeNewTasks(t *testing.T) {
 	repo := []string{"--repo", e.repo}
 	e.ok(nil, append([]string{"settings", "set", "review.on", "off"}, repo...)...)
 	e.ok(nil, append([]string{"settings", "set", "max_running", "1"}, repo...)...)
-	e.ok(nil, append([]string{"settings", "set", "worker.model", "sonnet"}, repo...)...)
+	e.ok(nil, append([]string{"settings", "set", "worker.model", "haiku"}, repo...)...)
 	a := e.add("a", "--start", "auto")
 	b := e.add("b", "--start", "auto")
 	e.wantState(b, "queued")
 	e.ok(worker(a), "ready", "--proof", e.proof())
 	e.wantState(a, "ready") // review off: no reviewer
-	if !strings.Contains(e.hcLog(), "claude --model sonnet You work on docket task FP-1") {
+	if !strings.Contains(e.hcLog(), "claude --model haiku --effort medium You work on docket task FP-1") {
 		t.Errorf("worker model not used:\n%s", e.hcLog())
 	}
 }

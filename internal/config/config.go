@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ type Config struct {
 	Autopilot  Autopilot                 `toml:"autopilot"`
 	Worker     Role                      `toml:"worker"`
 	Review     Review                    `toml:"review"`
+	Task       Task                      `toml:"task"`
 	Agents     map[string]Agent          `toml:"agents"`
 	Notify     Notify                    `toml:"notify"`
 	Repos      map[string]toml.Primitive `toml:"repos"`
@@ -33,8 +35,15 @@ type Config struct {
 }
 
 type Role struct {
-	Agent string `toml:"agent"`
-	Model string `toml:"model"`
+	Agent  string `toml:"agent"`
+	Model  string `toml:"model"`
+	Effort string `toml:"effort"`
+}
+
+// Task is what every worker is told beyond its task.
+type Task struct {
+	Setup  string `toml:"setup"`  // steps before the work (devenv shell, copy .env…)
+	Finish string `toml:"finish"` // steps before it says ready (run the checks…)
 }
 
 type Autopilot struct {
@@ -43,14 +52,24 @@ type Autopilot struct {
 }
 
 // Rules is the autopilot's default: shepherdr's starter, for docket.
-const Rules = `- Work only through docket tasks; never write the code yourself.
-- Ask the person before anything risky, costly or outside this repo (deploys, pushes to main, emails, payments).
-- The same thing failed twice: stop retrying and tell the person.
-- 3 or more tasks waiting on the person: start nothing new.
-- Keep a wake short: a few minutes of your own work.
-- Before you end a wake, note what you did and what comes next: docket autopilot note "<it>".
-- The direction names a stopping goal and it is reached and proven: run docket autopilot off.
-- Nothing new for the person: say nothing.`
+const Rules = `You run autopilot for this repo: move it forward economically. Progress, not activity.
+Follow the direction; with none, infer what matters most from the project's state.
+Decide yourself and state your choice in one line. Never ask the person during a wake.
+
+Each wake, in order:
+1. Unblock: answer workers, retry a failure only with new information, never twice the same way.
+2. Ready work: read its diff and proof yourself. Defective: docket reject <id> "<what, why>".
+   Sound: say so in one line. Accepting stays the person's.
+3. Start queued tasks with a clear brief; never duplicate work or exceed capacity.
+4. New work only if worth it: security and data, bugs, asked-for features, reliability, tests, UX, docs.
+   At most 2 new tasks per wake, none while 3 wait on the person.
+   Each brief says what, why, how, done when, and how it is checked.
+5. Save progress: docket autopilot note "<done, decided, next>".
+
+Stop only for what needs the person's authority: money, deploys, pushes to main, messages to others,
+deleting data, secrets, or the same problem after two different tries. Don't do it:
+docket notify "<one line>", then carry on with other work.
+Never accept, merge, cancel or delete for the person. Report in one or two lines; nothing worth doing: say nothing.`
 
 type Review struct {
 	On      bool     `toml:"on"`
@@ -58,14 +77,19 @@ type Review struct {
 	MustFix []string `toml:"must_fix"` // finding levels the worker must fix
 	Agent   string   `toml:"agent"`
 	Model   string   `toml:"model"`
+	Effort  string   `toml:"effort"`
 }
 
-// Agent is how to start one harness interactively. "{model}" in Command is
-// the task's model; with no model, it and the flag before it are dropped.
-// The brief is appended as the last argument.
+// Agent is how to start one harness interactively. "{model}" and "{effort}"
+// in Command are the task's; an empty one drops its argument and the flag
+// before it. The brief is appended as the last argument.
 type Agent struct {
 	Command []string `toml:"command"`
+	Models  []string `toml:"models"` // offered in the panel; any other still works
 }
+
+// Efforts are the reasoning levels an agent with "{effort}" accepts.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 // Notify runs Command through sh with $DOCKET_TITLE and $DOCKET_MSG set.
 // Values travel only in the environment, never in the command text.
@@ -77,15 +101,16 @@ func Default() Config {
 	return Config{
 		MaxRunning: 4,
 		Worktrees:  "~/.herdr/worktrees",
-		Worker:     Role{Agent: "claude"},
+		Worker:     Role{Agent: "claude", Model: "sonnet", Effort: "medium"},
 		Merge:      "ask",
-		Captain:    Role{Agent: "claude"},
+		Captain:    Role{Agent: "claude", Model: "sonnet", Effort: "low"},
 		Autopilot:  Autopilot{Every: "60m", Rules: Rules},
-		Review:     Review{On: true, Rounds: 1, MustFix: []string{"blocker", "major"}, Agent: "claude"},
+		Review:     Review{On: true, Rounds: 1, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high"},
 		Agents: map[string]Agent{
-			"claude": {Command: []string{"claude", "--model", "{model}"}},
-			"pi":     {Command: []string{"pi", "--model", "{model}"}},
-			"codex":  {Command: []string{"codex", "--no-daemon", "--model", "{model}"}},
+			"claude": {Command: []string{"claude", "--model", "{model}", "--effort", "{effort}"}, Models: []string{"opus", "sonnet", "haiku", "fable"}},
+			"pi":     {Command: []string{"pi", "--model", "{model}", "--thinking", "{effort}"}},
+			"codex":  {Command: []string{"codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"}},
+			"vibe":   {Command: []string{"vibe", "--trust", "--agent", "auto-approve"}}, // model: vibe's own active_model
 		},
 		Notify: Notify{Command: `osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")'`},
 	}
@@ -167,6 +192,11 @@ func (c Config) validate() error {
 	if d, err := time.ParseDuration(c.Autopilot.Every); err != nil || d <= 0 {
 		errs = append(errs, fmt.Errorf("autopilot.every: %q is not a duration like 60m", c.Autopilot.Every))
 	}
+	for _, e := range []string{c.Worker.Effort, c.Review.Effort, c.Captain.Effort} {
+		if e != "" && !slices.Contains(Efforts, e) {
+			errs = append(errs, fmt.Errorf("effort %q is not one of %v", e, Efforts))
+		}
+	}
 	for _, a := range []string{c.Worker.Agent, c.Review.Agent, c.Captain.Agent} {
 		if len(c.Agents[a].Command) == 0 {
 			errs = append(errs, fmt.Errorf("agent %q has no [agents.%s] command", a, a))
@@ -175,27 +205,41 @@ func (c Config) validate() error {
 	return errors.Join(errs...)
 }
 
-// Argv is the command line that starts agent with model.
-func (c Config) Argv(agent, model string) ([]string, error) {
+// Argv is the command line that starts agent with model and effort.
+func (c Config) Argv(agent, model, effort string) ([]string, error) {
 	a, ok := c.Agents[agent]
 	if !ok || len(a.Command) == 0 {
 		return nil, fmt.Errorf("no [agents.%s] command in the config", agent)
 	}
+	vals := map[string]string{"{model}": model, "{effort}": effort}
 	var out []string
 	for _, arg := range a.Command {
-		if !strings.Contains(arg, "{model}") {
-			out = append(out, arg)
-			continue
+		empty := false
+		for ph, v := range vals {
+			if strings.Contains(arg, ph) {
+				empty = empty || v == ""
+				arg = strings.ReplaceAll(arg, ph, v)
+			}
 		}
-		if model == "" {
+		if empty {
 			if n := len(out); n > 0 && strings.HasPrefix(out[n-1], "-") {
 				out = out[:n-1]
 			}
 			continue
 		}
-		out = append(out, strings.ReplaceAll(arg, "{model}", model))
+		out = append(out, arg)
 	}
 	return out, nil
+}
+
+// Takes reports whether agent's command has a {placeholder}, like "{effort}".
+func (c Config) Takes(agent, placeholder string) bool {
+	for _, arg := range c.Agents[agent].Command {
+		if strings.Contains(arg, placeholder) {
+			return true
+		}
+	}
+	return false
 }
 
 // Expand replaces a leading ~ with home.

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/DnzzL/herdr-docket/internal/act"
@@ -41,7 +42,7 @@ func usagef(format string, a ...any) error {
 
 const usage = `docket - tasks worked by coding agents in herdr
 
-  add "<title>" [--prompt P] [--start manual|next|auto] [--agent A] [--model M]
+  add "<title>" [--prompt P] [--start manual|next|auto] [--agent A] [--model M] [--effort E]
                 [--review on|off] [--repo DIR]
   start <id> [--next]
   ls [--repo DIR | --all] [--state S] [--json]
@@ -52,6 +53,8 @@ const usage = `docket - tasks worked by coding agents in herdr
   autopilot [on|off] [--repo DIR] [--every 60m] [--direction "…"] [--json]
   autopilot note "<progress>"                          (captain)
   settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
+  agents [--json]                                      the agents, their models and efforts
+  notify "<one line>" [--repo DIR]                     tell the person, through notify.command
   --on MACHINE <command>   run the command on another herdr machine
 
   agents ($DOCKET_TASK, $DOCKET_ROLE):
@@ -189,6 +192,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.autopilot(ctx, rest)
 	case "settings":
 		return c.settings(ctx, rest)
+	case "agents":
+		return c.agents(rest)
+	case "notify":
+		return c.notifyCmd(ctx, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return nil
@@ -417,6 +424,7 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 	start := fs.String("start", string(task.Manual), "")
 	agent := fs.String("agent", "", "")
 	model := fs.String("model", "", "")
+	effort := fs.String("effort", "", "")
 	review := fs.String("review", "", "")
 	repo := fs.String("repo", "", "")
 	pos, err := parse(fs, args, 1, `"<title>"`)
@@ -443,14 +451,17 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *effort != "" && !slices.Contains(config.Efforts, *effort) {
+		return usagef("add: --effort is one of %v, not %q", config.Efforts, *effort)
+	}
 	if *agent != "" {
-		if _, err := cfg.Argv(*agent, ""); err != nil {
+		if _, err := cfg.Argv(*agent, "", ""); err != nil {
 			return usagef("add: --agent %s: %v", *agent, err)
 		}
 	}
 	t := task.Task{
 		Repo: dir, Title: title, Prompt: *prompt,
-		State: task.Todo, Start: s, Agent: *agent, Model: *model,
+		State: task.Todo, Start: s, Agent: *agent, Model: *model, Effort: *effort,
 		Review: cfg.Review.On, Rounds: cfg.Review.Rounds,
 	}
 	if *review != "" {
@@ -804,4 +815,64 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "%-8s %-9s %s\n", v.ID, v.State, v.Title)
 	}
 	return nil
+}
+
+// agents lists the configured agents, the models the panel offers for each,
+// and whether each takes a reasoning effort.
+func (c *cmd) agents(args []string) error {
+	fs := flag.NewFlagSet("agents", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	if _, err := parse(fs, args, 0, "only --json"); err != nil {
+		return err
+	}
+	type agentView struct {
+		Name    string   `json:"name"`
+		Models  []string `json:"models"`
+		Model   bool     `json:"model"` // takes a model
+		Efforts []string `json:"efforts"`
+	}
+	names := make([]string, 0, len(c.cfg.Agents))
+	for n := range c.cfg.Agents {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	views := []agentView{}
+	for _, n := range names {
+		v := agentView{Name: n, Models: c.cfg.Agents[n].Models, Model: c.cfg.Takes(n, "{model}"), Efforts: []string{}}
+		if v.Models == nil {
+			v.Models = []string{}
+		}
+		if c.cfg.Takes(n, "{effort}") {
+			v.Efforts = config.Efforts
+		}
+		views = append(views, v)
+	}
+	if *asJSON {
+		return json.NewEncoder(c.out).Encode(views)
+	}
+	for _, v := range views {
+		fmt.Fprintf(c.out, "%-8s models: %s  effort: %v\n", v.Name, strings.Join(v.Models, ", "), len(v.Efforts) > 0)
+	}
+	return nil
+}
+
+// notifyCmd tells the person something through notify.command.
+func (c *cmd) notifyCmd(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("notify", flag.ContinueOnError)
+	repo := fs.String("repo", "", "")
+	pos, err := parse(fs, args, 1, `"<one line>"`)
+	if err != nil {
+		return err
+	}
+	dir := c.getenv("DOCKET_REPO")
+	if dir == "" || *repo != "" {
+		if dir, err = c.repoRoot(ctx, *repo); err != nil {
+			return err
+		}
+	}
+	a, err := c.actFor(dir)
+	if err != nil {
+		return err
+	}
+	return a.Notify(ctx, filepath.Base(dir)+": needs you", oneLine(pos[0]))
 }

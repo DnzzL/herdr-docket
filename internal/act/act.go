@@ -82,8 +82,8 @@ func (a Act) Prepare(ctx context.Context, t task.Task) (task.Task, error) {
 		return t, err
 	}
 	t.Base = base
-	t.Branch = "docket/" + strings.ToLower(t.ID)
-	t.Worktree = filepath.Join(a.Cfg.Worktrees, filepath.Base(t.Repo), "docket-"+strings.ToLower(t.ID))
+	t.Branch = strings.Trim(strings.ToLower(t.ID)+"-"+task.Slug(t.Title), "-")
+	t.Worktree = filepath.Join(a.Cfg.Worktrees, filepath.Base(t.Repo), t.Branch)
 	if err := os.MkdirAll(filepath.Dir(t.Worktree), 0o755); err != nil {
 		return t, err
 	}
@@ -126,8 +126,8 @@ func excludeDocketDir(ctx context.Context, repo string) error {
 }
 
 // launch starts an agent in a hidden hc terminal and returns its address.
-func (a Act) launch(ctx context.Context, cwd, name, role string, extra []string, labels []string, agent, model, brief string) (string, error) {
-	argv, err := a.Cfg.Argv(agent, model)
+func (a Act) launch(ctx context.Context, cwd, name, role string, extra []string, labels []string, who config.Role, brief string) (string, error) {
+	argv, err := a.Cfg.Argv(who.Agent, who.Model, who.Effort)
 	if err != nil {
 		return "", err
 	}
@@ -176,9 +176,9 @@ func (a Act) home(ctx context.Context) (string, error) {
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-func (a Act) launchFor(ctx context.Context, t task.Task, role, name, agent, model, brief string) (string, error) {
+func (a Act) launchFor(ctx context.Context, t task.Task, role, name string, who config.Role, brief string) (string, error) {
 	return a.launch(ctx, t.Worktree, name, role, []string{"DOCKET_TASK=" + t.ID},
-		[]string{"docket.task=" + t.ID}, agent, model, brief)
+		[]string{"docket.task=" + t.ID}, who, brief)
 }
 
 // StartCaptain starts repo's captain with its brief, then note if any.
@@ -189,7 +189,7 @@ func (a Act) StartCaptain(ctx context.Context, repo, prefix, note string) (strin
 	}
 	return a.launch(ctx, repo, "captain-"+strings.ToLower(prefix), "captain",
 		[]string{"DOCKET_REPO=" + repo}, []string{"docket.repo=" + repo},
-		a.Cfg.Captain.Agent, a.Cfg.Captain.Model, brief)
+		a.Cfg.Captain, brief)
 }
 
 // Send types text into the terminal at addr and presses enter.
@@ -200,18 +200,21 @@ func (a Act) Send(ctx context.Context, addr, text string) error {
 
 // StartWorker starts the task's worker with its brief, plus note if any.
 func (a Act) StartWorker(ctx context.Context, t task.Task, note string) (task.Task, error) {
-	agent, model := t.Agent, t.Model
-	if agent == "" {
-		agent = a.Cfg.Worker.Agent
-		if model == "" {
-			model = a.Cfg.Worker.Model
+	who := config.Role{Agent: t.Agent, Model: t.Model, Effort: t.Effort}
+	if who.Agent == "" {
+		who.Agent = a.Cfg.Worker.Agent
+		if who.Model == "" {
+			who.Model = a.Cfg.Worker.Model
 		}
+	}
+	if who.Effort == "" {
+		who.Effort = a.Cfg.Worker.Effort
 	}
 	brief := a.workerBrief(t)
 	if note != "" {
 		brief += "\n\n" + note
 	}
-	addr, err := a.launchFor(ctx, t, "worker", strings.ToLower(t.ID), agent, model, brief)
+	addr, err := a.launchFor(ctx, t, "worker", strings.ToLower(t.ID), who, brief)
 	if err != nil {
 		return t, err
 	}
@@ -237,7 +240,8 @@ func (a Act) Tell(ctx context.Context, t task.Task, note string) (task.Task, err
 
 func (a Act) StartReviewer(ctx context.Context, t task.Task) (task.Task, error) {
 	name := fmt.Sprintf("%s-review-%d", strings.ToLower(t.ID), t.Round)
-	addr, err := a.launchFor(ctx, t, "reviewer", name, a.Cfg.Review.Agent, a.Cfg.Review.Model, a.reviewerBrief(t))
+	who := config.Role{Agent: a.Cfg.Review.Agent, Model: a.Cfg.Review.Model, Effort: a.Cfg.Review.Effort}
+	addr, err := a.launchFor(ctx, t, "reviewer", name, who, a.reviewerBrief(t))
 	if err != nil {
 		return t, err
 	}
@@ -325,14 +329,34 @@ func (a Act) Publish(ctx context.Context, t task.Task) (task.Task, error) {
 	if t.PR != "" {
 		return t, nil
 	}
+	title, body := prText(t)
 	out, err := run(ctx, t.Repo, "gh", "pr", "create", "--base", t.Base, "--head", t.Branch,
-		"--title", t.ID+": "+t.Title, "--body-file", t.Proof)
+		"--title", title, "--body-file", body)
 	if err != nil {
 		return t, err
 	}
 	lines := strings.Split(out, "\n")
 	t.PR = strings.TrimSpace(lines[len(lines)-1])
 	return t, nil
+}
+
+// prText is the pull request's title and body file: the worker's .docket/pr.md
+// (title on its first line, the body after it), else the task's title and proof.
+func prText(t task.Task) (string, string) {
+	pr := filepath.Join(filepath.Dir(t.Proof), "pr.md")
+	b, err := os.ReadFile(pr)
+	if err != nil {
+		return t.Title, t.Proof
+	}
+	title, body, _ := strings.Cut(string(b), "\n")
+	title = strings.TrimSpace(strings.TrimLeft(title, "# "))
+	if title == "" {
+		return t.Title, t.Proof
+	}
+	if err := os.WriteFile(pr+".body", []byte(strings.TrimSpace(body)+"\n"), 0o644); err != nil {
+		return title, t.Proof
+	}
+	return title, pr + ".body"
 }
 
 // MergePR merges the task's pull request on GitHub, then removes the
@@ -416,10 +440,27 @@ func (a Act) workerBrief(t task.Task) string {
 Report with docket (already set up for you):
 - At the start and at each step: %[1]s status "<what you're doing now, at most 40 characters>"
 - If something blocks you or the task is unclear: set your status to why, ask in this chat and wait.
-- Run the project's checks before you say you're done.
+- Run the project's checks before you say you're done.%[2]s
 - When done, write .docket/proof.md in your folder, in Markdown: what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked. Then run: %[1]s ready --proof .docket/proof.md
-`, a.Docket)
+`, a.Docket, a.prStep())
+	if s := strings.TrimSpace(a.Cfg.Task.Setup); s != "" {
+		fmt.Fprintf(&b, "\nBefore the work: %s\n", s)
+	}
+	if s := strings.TrimSpace(a.Cfg.Task.Finish); s != "" {
+		fmt.Fprintf(&b, "Before you say ready: %s\n", s)
+	}
 	return b.String()
+}
+
+// prStep asks for the pull request's text when the repo uses pull requests.
+func (a Act) prStep() string {
+	if !a.Cfg.PR {
+		return ""
+	}
+	return `
+- docket opens a pull request for your branch. Before ready, write .docket/pr.md: its first line is the title
+  (a Conventional Commit, without the task id), then a blank line, then the body written with the pr skill
+  (~/.agents/skills/pr/SKILL.md). Don't push or open the pull request yourself.`
 }
 
 func (a Act) reviewerBrief(t task.Task) string {
@@ -482,6 +523,7 @@ workers do, one per task, each in its own git worktree, started and reviewed by 
 - See the queue: %[1]s ls, one task: %[1]s show <id>. A task that needs the person shows "needs you".
 - A worker that asks a question waits in its own terminal: tell the person, or answer it with
   hc send <its terminal> "<answer>" when it is yours to answer.
-- Never accept, reject or cancel for the person unless they say so.
+- Never accept, cancel or delete for the person. You may send ready work back (docket reject <id> "<what, why>")
+  when it is defective.
 - Asked for ideas: add a few as tasks without --start, each with a clear prompt, and say which you'd start first.`, cli)
 }

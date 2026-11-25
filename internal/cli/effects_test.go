@@ -60,17 +60,17 @@ func TestWorkerStartsInItsOwnWorktreeWithItsBrief(t *testing.T) {
 	e.gitRepo()
 	id := e.add("Cache the lists", "--start", "auto", "--prompt", "Use a 5 min TTL")
 	tk := e.show(id)
-	if tk.Terminal != "t1" || tk.Branch != "docket/fp-1" {
+	if tk.Terminal != "t1" || tk.Branch != "fp-1-cache-the-lists" {
 		t.Fatalf("got %+v", tk)
 	}
-	if got := e.git(tk.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != "docket/fp-1" {
+	if got := e.git(tk.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != "fp-1-cache-the-lists" {
 		t.Fatalf("worktree on %q", got)
 	}
 	log := e.hcLog()
 	for _, want := range []string{
 		"run --bg --json --no-notify --parent docket --outlive-parent --name fp-1 --cwd " + tk.Worktree,
 		"--label docket.task=FP-1 --label docket.role=worker -- env DOCKET_ROLE=worker DOCKET_TASK=FP-1 DOCKET_DB=" + e.db,
-		"claude You work on docket task FP-1: Cache the lists", // no model: no --model flag
+		"claude --model sonnet --effort medium You work on docket task FP-1: Cache the lists", // the worker defaults
 		"Use a 5 min TTL",
 		"/opt/docket ready --proof .docket/proof.md",
 	} {
@@ -91,7 +91,7 @@ func TestReviewStartsReviewerAndSendsFindingsBack(t *testing.T) {
 	if tk.Reviewer != "t2" || !strings.HasPrefix(tk.Proof, e.dir) || strings.HasPrefix(tk.Proof, tk.Worktree) {
 		t.Fatalf("after ready: %+v (proof must be kept outside the worktree)", tk)
 	}
-	if !strings.Contains(e.hcLog(), "DOCKET_BIN=/opt/docket claude --model sonnet You work") {
+	if !strings.Contains(e.hcLog(), "DOCKET_BIN=/opt/docket claude --model sonnet --effort medium You work") {
 		t.Errorf("the task's model is not used:\n%s", e.hcLog())
 	}
 	if !strings.Contains(e.hcLog(), "--name fp-1-review-1") || !strings.Contains(e.hcLog(), "DOCKET_ROLE=reviewer") {
@@ -140,7 +140,7 @@ func TestAcceptFastForwardsAndCleansUp(t *testing.T) {
 	if _, err := os.Stat(tk.Worktree); !os.IsNotExist(err) {
 		t.Errorf("worktree still there: %v", err)
 	}
-	if b := e.git(e.repo, "branch", "--list", "docket/fp-1"); b != "" {
+	if b := e.git(e.repo, "branch", "--list", "fp-1-x"); b != "" {
 		t.Errorf("branch still there: %q", b)
 	}
 	if !strings.Contains(e.hcLog(), "kill t1") {
@@ -255,11 +255,11 @@ func TestPROpensOnReadyAndMergesOnAccept(t *testing.T) {
 	if tk.PR != "https://github.com/acme/portal/pull/7" {
 		t.Fatalf("pr %q", tk.PR)
 	}
-	if got := e.git(origin, "rev-parse", "docket/fp-1"); got != e.git(tk.Worktree, "rev-parse", "HEAD") {
+	if got := e.git(origin, "rev-parse", "fp-1-cache-the-lists"); got != e.git(tk.Worktree, "rev-parse", "HEAD") {
 		t.Fatalf("branch not pushed: origin has %s", got)
 	}
 	gh := e.read("hc/gh.log")
-	if !strings.Contains(gh, "pr create --base main --head docket/fp-1 --title FP-1: Cache the lists --body-file "+tk.Proof) {
+	if !strings.Contains(gh, "pr create --base main --head fp-1-cache-the-lists --title Cache the lists --body-file "+tk.Proof) {
 		t.Fatalf("gh calls:\n%s", gh)
 	}
 
@@ -270,7 +270,7 @@ func TestPROpensOnReadyAndMergesOnAccept(t *testing.T) {
 	if n := strings.Count(e.read("hc/gh.log"), "pr create"); n != 1 {
 		t.Fatalf("%d pull requests opened, want 1", n)
 	}
-	if got := e.git(origin, "rev-parse", "docket/fp-1"); got != e.git(tk.Worktree, "rev-parse", "HEAD") {
+	if got := e.git(origin, "rev-parse", "fp-1-cache-the-lists"); got != e.git(tk.Worktree, "rev-parse", "HEAD") {
 		t.Fatalf("second push missing")
 	}
 
@@ -282,7 +282,7 @@ func TestPROpensOnReadyAndMergesOnAccept(t *testing.T) {
 	if _, err := os.Stat(tk.Worktree); !os.IsNotExist(err) {
 		t.Errorf("worktree still there")
 	}
-	if b := e.git(e.repo, "branch", "--list", "docket/fp-1"); b != "" {
+	if b := e.git(e.repo, "branch", "--list", "fp-1-cache-the-lists"); b != "" {
 		t.Errorf("local branch still there")
 	}
 }

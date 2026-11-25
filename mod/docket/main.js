@@ -33,6 +33,8 @@ export default class Docket extends View {
     this.form = null;
     this.pilot = null;      // the focused space's autopilot, from docket
     this.prefs = null;      // the settings view, when open
+    this.agents = [];       // docket agents: [{name, models, model, efforts}]
+    this.dropdown = null;   // id of the open dropdown
     this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
     if (checking()) return;
     this.refresh(cx);
@@ -115,12 +117,53 @@ export default class Docket extends View {
     });
   }
 
+  // A dropdown: the value on a button; a click lists the options under it.
+  select(id, value, options, pick, t) {
+    const open = this.dropdown === id;
+    const label = options.find(([v]) => v === value)?.[1] ?? (value || "default");
+    return v_flex().gap(2)
+      .child(h_flex().id(id).h(28).px(9).items_center().justify_between().rounded(7).border_1().cursor_pointer()
+        .border_color(open ? t.accent : t.input).bg(t.background).text_size(12.5)
+        .on_click((_e, cx) => { this.dropdown = open ? null : id; cx.notify(); })
+        .child(div().truncate().child(label)).child(div().text_color(t.dim).child(open ? "▴" : "▾")))
+      .when(open, (el) => el.child(v_flex().p(3).rounded(7).border_1().border_color(t.border).bg(t.popover)
+        .children(options.map(([v, l]) => h_flex().id(`${id}-${v || "default"}`).px(8).py(5).rounded(5).cursor_pointer()
+          .bg(v === value ? t.selected : t.popover).hover((s) => s.bg(t.hover)).text_size(12.5)
+          .on_click((_e, cx) => { this.dropdown = null; pick(v, cx); cx.notify(); })
+          .child(div().flex_1().child(l)).when(v === value, (r) => r.child("✓"))))));
+  }
+
+  loadAgents(cx, machine) {
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("docket", ["agents", "--json"], { on: machine || null, timeout: 10000 });
+        if (r.code === 0) this.agents = JSON.parse(r.stdout);
+      } catch {}
+      cx.notify();
+    });
+  }
+
+  agent(name) { return this.agents.find((a) => a.name === name); }
+
+  modelOptions(agentName, current) {
+    const a = this.agent(agentName);
+    if (a && !a.model) return [["", "Set in the agent's own config"]];
+    const opts = [["", "Agent's default"], ...(a?.models ?? []).map((m) => [m, m])];
+    if (current && !opts.some(([v]) => v === current)) opts.push([current, current]);
+    return opts;
+  }
+
+  effortOptions(agentName) {
+    return (this.agent(agentName)?.efforts ?? []).map((e) => [e, e[0].toUpperCase() + e.slice(1)]);
+  }
+
   // ---- settings: docket settings, per repo or everywhere ----
 
   openPrefs(cx, scope) {
     const sp = this.space();
     this.prefs = { scope, repo: sp?.folder ?? "", machine: sp?.machine ?? "", rows: null, inputs: {} };
     this.message = "";
+    this.loadAgents(cx, this.prefs.machine);
     this.loadPrefs(cx);
     cx.notify();
   }
@@ -158,8 +201,8 @@ export default class Docket extends View {
 
   // Text fields, made when the settings load (never during render).
   makeInput(key, value) {
-    const TEXT = ["review.agent", "review.model", "worker.agent", "worker.model", "captain.agent", "captain.model", "autopilot.every"];
-    const multi = key === "autopilot.rules";
+    const TEXT = ["autopilot.every"];
+    const multi = ["autopilot.rules", "task.setup", "task.finish"].includes(key);
     if (!multi && !TEXT.includes(key)) return null;
     const st = multi ? TextareaState.new({ value }) : InputState.new({ value, placeholder: "default" });
     st.focused = false;
@@ -178,9 +221,12 @@ export default class Docket extends View {
       "review.model": "Reviewer model", "merge": "Merge", "pr": "Pull request per task", "max_running": "Tasks at once",
       "worker.agent": "Worker agent", "worker.model": "Worker model", "captain.agent": "Captain agent",
       "captain.model": "Captain model", "autopilot.every": "Autopilot every", "autopilot.rules": "Autopilot rules",
+      "worker.effort": "Worker reasoning", "review.effort": "Reviewer reasoning", "captain.effort": "Captain reasoning",
+      "task.setup": "When a task starts", "task.finish": "When a task finishes",
     };
-    const ORDER = ["review.on", "review.rounds", "review.must_fix", "review.agent", "review.model", "merge", "pr",
-      "max_running", "worker.agent", "worker.model", "captain.agent", "captain.model", "autopilot.every", "autopilot.rules"];
+    const ORDER = ["worker.agent", "worker.model", "worker.effort", "max_running", "task.setup", "task.finish",
+      "review.on", "review.rounds", "review.must_fix", "review.agent", "review.model", "review.effort", "merge", "pr",
+      "captain.agent", "captain.model", "captain.effort", "autopilot.every", "autopilot.rules"];
     const control = (row) => {
       const k = row.key, v = row.value;
       const chips = (opts) => h_flex().gap(4).flex_wrap().children(opts.map(([val, label, on]) =>
@@ -200,13 +246,31 @@ export default class Docket extends View {
           .child(div().w(24).text_center().child(String(n)))
           .child(this.button(`dk-p-${k}-inc`, "+", false, (_e, cx) => this.setPref(cx, k, n + 1), t));
       }
-      if (k === "autopilot.rules") {
+      const role = k.split(".")[0];
+      const agentOf = (r) => (p.rows ?? []).find((x) => x.key === `${r}.agent`)?.value;
+      if (k.endsWith(".agent")) {
+        return this.select(`dk-sel-${k}`, v, this.agents.map((a) => [a.name, a.name]), (val, cx) => {
+          // another agent: its own default model, never the old agent's
+          this.act(cx, p.machine, ["settings", "set", k, val, ...this.scopeArgs()], () =>
+            this.act(cx, p.machine, ["settings", "set", `${role}.model`, "", ...this.scopeArgs()], () => this.loadPrefs(cx)));
+        }, t);
+      }
+      if (k.endsWith(".model")) {
+        return this.select(`dk-sel-${k}`, v, this.modelOptions(agentOf(role), v), (val, cx) => this.setPref(cx, k, val), t);
+      }
+      if (k.endsWith(".effort")) {
+        const opts = this.effortOptions(agentOf(role));
+        if (!opts.length) return div().text_size(12).text_color(t.dim).child("This agent has no reasoning setting.");
+        return h_flex().gap(4).flex_wrap().children(opts.map(([val, label]) =>
+          this.chip(`dk-p-${k}-${val}`, label, v === val, (_e, cx) => this.setPref(cx, k, val), t)));
+      }
+      if (["autopilot.rules", "task.setup", "task.finish"].includes(k)) {
         const st = p.inputs[k];
         if (!st) return div();
         return v_flex().gap(6)
-          .child(div().h(150).p(8).rounded(8).border_1().border_color(t.input).bg(t.background)
+          .child(div().h(k === "autopilot.rules" ? 220 : 80).p(8).rounded(8).border_1().border_color(t.input).bg(t.background)
             .child(Textarea.new(st).w_full().h_full().text_size(12)))
-          .child(h_flex().justify_end().child(this.button("dk-p-rules", "Save rules", false, (_e, cx) => this.setPref(cx, k, st.value()), t)));
+          .child(h_flex().justify_end().child(this.button(`dk-p-save-${k}`, "Save", false, (_e, cx) => this.setPref(cx, k, st.value()), t)));
       }
       if (!p.inputs[k]) return div();
       return Input.new(p.inputs[k]).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5);
@@ -460,13 +524,15 @@ export default class Docket extends View {
       title: InputState.new({ placeholder: "What should be done?" }),
       prompt: TextareaState.new({ placeholder: "Details for the agent (optional)" }),
       start: "auto",
-      agent: InputState.new({ placeholder: "default" }),
-      model: InputState.new({ placeholder: "default" }),
+      agent: "",
+      model: "",
+      effort: "",
       review: "",
       repo: sp?.folder ?? "",
       machine: sp?.machine ?? "",
     };
     this.message = "";
+    this.loadAgents(cx, this.form.machine);
     this.form.title.focus();
     cx.notify();
   }
@@ -481,9 +547,9 @@ export default class Docket extends View {
       const args = ["add", title, "--repo", f.repo, "--start", f.start];
       const prompt = f.prompt.value().trim();
       if (prompt) args.push("--prompt", prompt);
-      const agent = f.agent.value().trim(), model = f.model.value().trim();
-      if (agent) args.push("--agent", agent);
-      if (model) args.push("--model", model);
+      if (f.agent) args.push("--agent", f.agent);
+      if (f.model) args.push("--model", f.model);
+      if (f.effort) args.push("--effort", f.effort);
       if (f.review) args.push("--review", f.review);
       this.act(cx, f.machine, args, () => { this.form = null; });
     };
@@ -500,9 +566,16 @@ export default class Docket extends View {
       .child(label("Start"))
       .child(h_flex().gap(4).children([["auto", "Now"], ["next", "Next"], ["manual", "Later (to do)"]].map(([k, s]) =>
         this.chip(`dk-s-${k}`, s, f.start === k, (_e, cx) => { f.start = k; cx.notify(); }, t))))
-      .child(h_flex().gap(10)
-        .child(v_flex().flex_1().child(label("Agent")).child(Input.new(f.agent).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5)))
-        .child(v_flex().flex_1().child(label("Model")).child(Input.new(f.model).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5))))
+      .child(h_flex().gap(10).items_start()
+        .child(v_flex().flex_1().child(label("Agent")).child(this.select("dk-f-agent", f.agent,
+          [["", "Default"], ...this.agents.map((a) => [a.name, a.name])], (v) => { f.agent = v; f.model = ""; f.effort = ""; }, t)))
+        .child(v_flex().flex_1().child(label("Model")).child(f.agent
+          ? this.select("dk-f-model", f.model, this.modelOptions(f.agent, f.model), (v) => { f.model = v; }, t)
+          : div().h(28).px(2).text_size(12).text_color(t.dim).child("The worker's default"))))
+      .when(Boolean(f.agent) && this.effortOptions(f.agent).length > 0, (el) => el
+        .child(label("Reasoning"))
+        .child(h_flex().gap(4).flex_wrap().children([["", "Default"], ...this.effortOptions(f.agent)].map(([v, l]) =>
+          this.chip(`dk-f-e-${v || "default"}`, l, f.effort === v, (_e, cx) => { f.effort = v; cx.notify(); }, t)))))
       .child(label("Review"))
       .child(h_flex().gap(4).children([["", "Default"], ["on", "On"], ["off", "Off"]].map(([k, s]) =>
         this.chip(`dk-rv-${k || "default"}`, s, f.review === k, (_e, cx) => { f.review = k; cx.notify(); }, t))))

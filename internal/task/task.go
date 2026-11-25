@@ -60,6 +60,7 @@ type Task struct {
 	Start    Start     `json:"start"`
 	Agent    string    `json:"agent"`
 	Model    string    `json:"model"`
+	Effort   string    `json:"effort"`
 	Review   bool      `json:"review"`
 	Round    int       `json:"round"`  // reviews started so far
 	Rounds   int       `json:"rounds"` // fix rounds a review may ask for
@@ -271,4 +272,24 @@ type Pilot struct {
 	Pending   []string `json:"pending"` // why it should wake, not yet delivered
 	LastWake  string   `json:"last_wake"`
 	Progress  string   `json:"progress"` // the captain's own note
+}
+
+// Slug is title in lower-case words joined by dashes, at most 40 characters.
+func Slug(title string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(title) {
+		switch {
+		case r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r)):
+			b.WriteRune(r)
+			dash = false
+		case !dash && b.Len() > 0:
+			b.WriteByte('-')
+			dash = true
+		}
+		if b.Len() >= 40 {
+			break
+		}
+	}
+	return strings.Trim(b.String(), "-")
 }

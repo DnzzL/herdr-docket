@@ -66,6 +66,11 @@ var keys = map[string]key{
 	"captain.agent":   str(func(c *Config) *string { return &c.Captain.Agent }),
 	"captain.model":   str(func(c *Config) *string { return &c.Captain.Model }),
 	"autopilot.every": str(func(c *Config) *string { return &c.Autopilot.Every }),
+	"worker.effort":   str(func(c *Config) *string { return &c.Worker.Effort }),
+	"review.effort":   str(func(c *Config) *string { return &c.Review.Effort }),
+	"captain.effort":  str(func(c *Config) *string { return &c.Captain.Effort }),
+	"task.setup":      str(func(c *Config) *string { return &c.Task.Setup }),
+	"task.finish":     str(func(c *Config) *string { return &c.Task.Finish }),
 	"autopilot.rules": str(func(c *Config) *string { return &c.Autopilot.Rules }),
 	"review.must_fix": {
 		get: func(c Config) string { return strings.Join(c.Review.MustFix, ",") },

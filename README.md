@@ -107,8 +107,12 @@ When herdr-core can't be asked, `tick` reports an error and changes nothing.
   checks pass, and sends it back to its worker when they fail.
 
 With `pr = true`, docket pushes the task's branch and opens its pull request
-the first time the task is ready, and pushes again each time after that.
-Accepting it squash-merges the pull request on GitHub.
+the first time the task is ready, and pushes again each time after that. The
+worker writes the pull request's text in `.docket/pr.md`: a Conventional
+Commit title, then a body that follows the `pr` skill. Accepting the task
+squash-merges the pull request on GitHub. Branches are named like
+`fp-12-cache-portal-lists`, and nothing in a branch or pull request mentions
+docket.
 
 ## Autopilot
 
@@ -127,9 +131,20 @@ gives the captain:
 - the direction;
 - the state of the queue and what waits on you;
 - its own last note (`docket autopilot note "…"`);
-- the rules, from `[autopilot] rules` in the config. By default: work only
-  through tasks, ask before anything risky, stop after the same failure twice,
-  and start nothing new while 3 tasks wait on you.
+- the rules, from `[autopilot] rules` in the config.
+
+By default, the captain decides on its own and never asks you during a wake.
+On each wake it:
+
+1. unblocks workers;
+2. reviews ready work and sends defective work back;
+3. starts queued tasks;
+4. adds at most 2 tasks worth doing, and none while 3 wait on you;
+5. notes its progress.
+
+For anything that needs your authority (money, deploys, pushes to main,
+messages to others, deleting data, secrets), it does not act. It runs
+`docket notify "…"` and carries on with other work.
 
 When the direction names a stopping goal, the captain turns autopilot off once
 the goal is met. Ideas on a schedule work the same way: a direction like
@@ -161,31 +176,44 @@ worktrees = "~/.herdr/worktrees"
 pr = false                         # a GitHub pull request per task
 merge = "ask"                      # ask | checks (needs pr) | auto
 
-[worker]
+[worker]                           # the right model for the job keeps costs down
 agent = "claude"
-model = ""                         # empty: the agent's own default
+model = "sonnet"                   # empty: the agent's own default
+effort = "medium"                  # low | medium | high | xhigh | max, for agents with {effort}
+
+[task]                             # added to every worker's brief
+setup = ""                         # e.g. "devenv shell if present, else install packages; copy .env from the main folder"
+finish = ""                        # e.g. "run just check"
 
 [review]
 on = true
 rounds = 1                         # fix rounds a review may ask for
 must_fix = ["blocker", "major"]
 agent = "claude"
-model = ""
+model = "opus"
+effort = "high"
 
 [captain]
 agent = "claude"
-model = ""
+model = "sonnet"
+effort = "low"
 
 [autopilot]
 every = "60m"
 # rules = """…"""                  # what the captain keeps to on every wake
 
-[agents.claude]                    # any harness: its interactive command;
-command = ["claude", "--model", "{model}"]   # the brief is appended last
+# Any harness: its interactive command, the brief appended last. An empty
+# {model} or {effort} drops its argument and the flag before it. `models` are
+# the panel's choices.
+[agents.claude]
+command = ["claude", "--model", "{model}", "--effort", "{effort}"]
+models = ["opus", "sonnet", "haiku", "fable"]
 [agents.pi]
-command = ["pi", "--model", "{model}"]
+command = ["pi", "--model", "{model}", "--thinking", "{effort}"]
 [agents.codex]
-command = ["codex", "--no-daemon", "--model", "{model}"]
+command = ["codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"]
+[agents.vibe]                      # Mistral Vibe: its model is its own config's active_model
+command = ["vibe", "--trust", "--agent", "auto-approve"]
 
 [notify]                           # $DOCKET_TITLE and $DOCKET_MSG are set
 command = '''osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")' '''

@@ -19,6 +19,10 @@ What changed for someone using the plugin. Dates are release dates.
 - A `docket` layout with Files, Changes, Tasks and Proofs tabs.
 - Settings from the panel (⚙) or `docket settings`, per repo or everywhere.
 - The Captain button opens the captain as the space's first tab.
+- Mistral Vibe as an agent, a reasoning effort per role and per task, and
+  agent and model lists in the panel.
+- `[task] setup` and `finish` steps for every worker. Pull request text comes
+  from the `pr` skill, and branches no longer mention docket.
 
 ## v0.4.0 — 2026-11-25
 
