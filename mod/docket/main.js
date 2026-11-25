@@ -107,13 +107,13 @@ export default class Docket extends View {
       const term = p.machine ? `${p.machine}/${r.stdout.trim()}` : r.stdout.trim();
       if (panes().some((x) => x.terminal === term)) { run("pane.focus", { terminal: term }); return; }
       run("terminal.keep", { terminal: term, place: "tab" });
-      const settle = (tries) => cx.timer.after(250, () => {
+      const settle = (cx, tries) => cx.timer.after(250, (cx) => {
         const pane = panes().find((x) => x.terminal === term);
-        if (!pane) { if (tries > 0) settle(tries - 1); return; }
+        if (!pane) { if (tries > 0) settle(cx, tries - 1); return; }
         run("tab.rename", { id: pane.tab, name: "Captain" });
         run("tab.move", { id: pane.tab, index: 1 });
       });
-      settle(12);
+      settle(cx, 12);
     });
   }
 
@@ -191,12 +191,12 @@ export default class Docket extends View {
 
   setPref(cx, key, value) {
     const p = this.prefs;
-    this.act(cx, p.machine, ["settings", "set", key, String(value), ...this.scopeArgs()], () => this.loadPrefs(cx));
+    this.act(cx, p.machine, ["settings", "set", key, String(value), ...this.scopeArgs()], (cx) => this.loadPrefs(cx));
   }
 
   resetPref(cx, key) {
     const p = this.prefs;
-    this.act(cx, p.machine, ["settings", "unset", key, ...this.scopeArgs()], () => this.loadPrefs(cx));
+    this.act(cx, p.machine, ["settings", "unset", key, ...this.scopeArgs()], (cx) => this.loadPrefs(cx));
   }
 
   // Text fields, made when the settings load (never during render).
@@ -204,7 +204,12 @@ export default class Docket extends View {
     const TEXT = ["autopilot.every"];
     const multi = ["autopilot.rules", "task.setup", "task.finish"].includes(key);
     if (!multi && !TEXT.includes(key)) return null;
-    const st = multi ? TextareaState.new({ value }) : InputState.new({ value, placeholder: "default" });
+    const HINTS = {
+      "task.setup": "e.g. devenv shell if present, else install packages; copy .env from the main folder",
+      "task.finish": "e.g. run the linter and the tests; fix what they report",
+      "autopilot.every": "60m",
+    };
+    const st = multi ? TextareaState.new({ value, placeholder: HINTS[key] ?? "" }) : InputState.new({ value, placeholder: HINTS[key] ?? "" });
     st.focused = false;
     st.on("focus", () => { st.focused = true; });
     st.on("blur", () => { st.focused = false; });
@@ -215,85 +220,101 @@ export default class Docket extends View {
 
   prefsView(t) {
     const p = this.prefs;
-    const mine = (row) => row.source === (p.scope === "repo" ? "repo" : "everywhere");
-    const LABELS = {
-      "review.on": "Review", "review.rounds": "Fix rounds", "review.must_fix": "Must fix", "review.agent": "Reviewer agent",
-      "review.model": "Reviewer model", "merge": "Merge", "pr": "Pull request per task", "max_running": "Tasks at once",
-      "worker.agent": "Worker agent", "worker.model": "Worker model", "captain.agent": "Captain agent",
-      "captain.model": "Captain model", "autopilot.every": "Autopilot every", "autopilot.rules": "Autopilot rules",
-      "worker.effort": "Worker reasoning", "review.effort": "Reviewer reasoning", "captain.effort": "Captain reasoning",
-      "task.setup": "When a task starts", "task.finish": "When a task finishes",
+    const rowOf = (k) => (p.rows ?? []).find((x) => x.key === k);
+    const value = (k) => rowOf(k)?.value ?? "";
+    const scopeSource = p.scope === "repo" ? "repo" : "everywhere";
+
+    const chips = (k, opts) => h_flex().gap(4).flex_wrap().children(opts.map(([val, label]) =>
+      this.chip(`dk-p-${k}-${val}`, label, value(k) === val, (_e, cx) => this.setPref(cx, k, val), t)));
+    const stepper = (k, min) => {
+      const n = parseInt(value(k), 10) || 0;
+      return h_flex().gap(6).items_center()
+        .child(this.button(`dk-p-${k}-dec`, "−", false, (_e, cx) => n > min && this.setPref(cx, k, n - 1), t))
+        .child(div().w(24).text_center().child(String(n)))
+        .child(this.button(`dk-p-${k}-inc`, "+", false, (_e, cx) => this.setPref(cx, k, n + 1), t));
     };
-    const ORDER = ["worker.agent", "worker.model", "worker.effort", "max_running", "task.setup", "task.finish",
-      "review.on", "review.rounds", "review.must_fix", "review.agent", "review.model", "review.effort", "merge", "pr",
-      "captain.agent", "captain.model", "captain.effort", "autopilot.every", "autopilot.rules"];
-    const control = (row) => {
-      const k = row.key, v = row.value;
-      const chips = (opts) => h_flex().gap(4).flex_wrap().children(opts.map(([val, label, on]) =>
-        this.chip(`dk-p-${k}-${val}`, label, on ?? v === val, (_e, cx) => this.setPref(cx, k, val), t)));
-      if (k === "review.on" || k === "pr") return chips([["true", "On"], ["false", "Off"]]);
-      if (k === "merge") return chips([["ask", "Ask me"], ["checks", "After checks"], ["auto", "On its own"]]);
-      if (k === "review.must_fix") {
-        const set = v.split(",").filter(Boolean);
-        return h_flex().gap(4).children(["blocker", "major", "minor"].map((l) =>
-          this.chip(`dk-p-mf-${l}`, l, set.includes(l), (_e, cx) =>
-            this.setPref(cx, k, (set.includes(l) ? set.filter((x) => x !== l) : [...set, l]).join(",")), t)));
-      }
-      if (k === "max_running" || k === "review.rounds") {
-        const n = parseInt(v, 10) || 0, min = k === "max_running" ? 1 : 0;
-        return h_flex().gap(6).items_center()
-          .child(this.button(`dk-p-${k}-dec`, "−", false, (_e, cx) => n > min && this.setPref(cx, k, n - 1), t))
-          .child(div().w(24).text_center().child(String(n)))
-          .child(this.button(`dk-p-${k}-inc`, "+", false, (_e, cx) => this.setPref(cx, k, n + 1), t));
-      }
-      const role = k.split(".")[0];
-      const agentOf = (r) => (p.rows ?? []).find((x) => x.key === `${r}.agent`)?.value;
-      if (k.endsWith(".agent")) {
-        return this.select(`dk-sel-${k}`, v, this.agents.map((a) => [a.name, a.name]), (val, cx) => {
-          // another agent: its own default model, never the old agent's
-          this.act(cx, p.machine, ["settings", "set", k, val, ...this.scopeArgs()], () =>
-            this.act(cx, p.machine, ["settings", "set", `${role}.model`, "", ...this.scopeArgs()], () => this.loadPrefs(cx)));
-        }, t);
-      }
-      if (k.endsWith(".model")) {
-        return this.select(`dk-sel-${k}`, v, this.modelOptions(agentOf(role), v), (val, cx) => this.setPref(cx, k, val), t);
-      }
-      if (k.endsWith(".effort")) {
-        const opts = this.effortOptions(agentOf(role));
-        if (!opts.length) return div().text_size(12).text_color(t.dim).child("This agent has no reasoning setting.");
-        return h_flex().gap(4).flex_wrap().children(opts.map(([val, label]) =>
-          this.chip(`dk-p-${k}-${val}`, label, v === val, (_e, cx) => this.setPref(cx, k, val), t)));
-      }
-      if (["autopilot.rules", "task.setup", "task.finish"].includes(k)) {
-        const st = p.inputs[k];
-        if (!st) return div();
-        return v_flex().gap(6)
-          .child(div().h(k === "autopilot.rules" ? 220 : 80).p(8).rounded(8).border_1().border_color(t.input).bg(t.background)
-            .child(Textarea.new(st).w_full().h_full().text_size(12)))
-          .child(h_flex().justify_end().child(this.button(`dk-p-save-${k}`, "Save", false, (_e, cx) => this.setPref(cx, k, st.value()), t)));
-      }
-      if (!p.inputs[k]) return div();
-      return Input.new(p.inputs[k]).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5);
+    const textarea = (k, h) => {
+      const st = p.inputs[k];
+      if (!st) return div();
+      return v_flex().gap(6)
+        .child(div().h(h).p(8).rounded(8).border_1().border_color(t.input).bg(t.background)
+          .child(Textarea.new(st).w_full().h_full().text_size(12)))
+        .child(h_flex().justify_end().child(this.button(`dk-p-save-${k}`, "Save", false, (_e, cx) => this.setPref(cx, k, st.value().trim()), t)));
     };
-    const rows = (p.rows ?? []).slice().sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
-    return v_flex().id("dk-prefs-view").size_full().overflow_y_scrollbar().px(14).pb(16)
+    // an agent, its model and its reasoning: one block per role
+    const role = (r) => {
+      const agent = value(`${r}.agent`);
+      const efforts = this.effortOptions(agent);
+      return v_flex().gap(6)
+        .child(h_flex().gap(8)
+          .child(v_flex().flex_1().gap(4).child(this.small("Agent", t)).child(this.select(`dk-sel-${r}.agent`, agent,
+            this.agents.map((a) => [a.name, a.name]), (val, cx) =>
+              // another agent: its own default model, never the old agent's
+              this.act(cx, p.machine, ["settings", "set", `${r}.agent`, val, ...this.scopeArgs()], (cx) =>
+                this.act(cx, p.machine, ["settings", "set", `${r}.model`, "", ...this.scopeArgs()], (cx) => this.loadPrefs(cx))), t)))
+          .child(v_flex().flex_1().gap(4).child(this.small("Model", t)).child(this.select(`dk-sel-${r}.model`, value(`${r}.model`),
+            this.modelOptions(agent, value(`${r}.model`)), (val, cx) => this.setPref(cx, `${r}.model`, val), t))))
+        .child(efforts.length
+          ? v_flex().gap(4).child(this.small("Reasoning", t)).child(chips(`${r}.effort`, efforts))
+          : this.small("This agent has no reasoning setting.", t));
+    };
+    // one setting: name, what it does, where its value comes from, its control
+    const setting = (keys, label, about, control, inline) => {
+      const ks = [].concat(keys);
+      const mine = ks.filter((k) => rowOf(k)?.source === scopeSource);
+      const src = rowOf(ks[0])?.source ?? "";
+      const head = v_flex().flex_1().min_w(0).gap(2)
+        .child(h_flex().gap(8).items_center()
+          .child(div().text_size(13).font_medium().child(label))
+          .child(div().text_size(11).text_color(t.dim).child(src === "default" ? "" : src))
+          .when(mine.length > 0, (el) => el.child(div().id(`dk-p-reset-${ks[0]}`).text_size(11).text_color(t.accent).cursor_pointer()
+            .on_click((_e, cx) => mine.forEach((k) => this.resetPref(cx, k))).child("Reset"))))
+        .when(Boolean(about), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(about)));
+      return inline
+        ? h_flex().id(`dk-p-${ks[0]}`).py(10).gap(12).items_center().border_b_1().border_color(t.border).child(head).child(control)
+        : v_flex().id(`dk-p-${ks[0]}`).py(10).gap(8).border_b_1().border_color(t.border).child(head).child(control);
+    };
+    const section = (title, ...rows) => v_flex().pt(18)
+      .child(div().pb(2).text_size(11.5).font_semibold().text_color(t.muted).child(title.toUpperCase()))
+      .children(rows);
+
+    const body = v_flex().id("dk-prefs-view").size_full().overflow_y_scrollbar().px(14).pb(20)
       .child(h_flex().id("dk-prefs-back").pt(12).pb(6).cursor_pointer().text_color(t.muted)
         .on_click((_e, cx) => { this.prefs = null; cx.notify(); }).child("‹ Tasks"))
       .child(div().text_size(15).font_semibold().child("Settings"))
       .child(h_flex().gap(4).pt(8)
         .when(Boolean(p.repo), (el) => el.child(this.chip("dk-ps-repo", `This repo (${p.repo.split("/").pop()})`, p.scope === "repo", (_e, cx) => this.openPrefs(cx, "repo"), t)))
         .child(this.chip("dk-ps-all", "Everywhere", p.scope === "everywhere", (_e, cx) => this.openPrefs(cx, "everywhere"), t)))
-      .child(div().pt(6).text_size(11.5).text_color(t.dim).child("Changes apply to tasks added from now on. Agent commands and notifications stay in ~/.config/docket/config.toml."))
-      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(this.message)))
-      .when(!p.rows, (el) => el.child(div().pt(12).text_color(t.dim).child("Loading…")))
-      .children(rows.map((row) => v_flex().id(`dk-p-row-${row.key}`).pt(14).gap(5)
-        .child(h_flex().items_center().gap(8)
-          .child(div().flex_1().text_size(12.5).font_medium().child(LABELS[row.key] ?? row.key))
-          .child(div().text_size(11).text_color(t.dim).child(row.source))
-          .when(mine(row), (el) => el.child(div().id(`dk-p-reset-${row.key}`).text_size(11).text_color(t.accent).cursor_pointer()
-            .on_click((_e, cx) => this.resetPref(cx, row.key)).child("Reset"))))
-        .child(control(row))));
+      .child(div().pt(6).text_size(11.5).text_color(t.dim).child("For tasks added from now on. Agent commands and notifications stay in ~/.config/docket/config.toml."))
+      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(this.message)));
+    if (!p.rows) return body.child(div().pt(12).text_color(t.dim).child("Loading…"));
+    return body
+      .child(section("Workers",
+        setting(["worker.agent", "worker.model", "worker.effort"], "Worker", "Who does each task. A cheaper model fits most tasks.", role("worker")),
+        setting("max_running", "Tasks at once", "Per repo. More wait their turn and start by themselves.", stepper("max_running", 1), true),
+        setting("task.setup", "When a task starts", "Steps its worker does before the work.", textarea("task.setup", 64)),
+        setting("task.finish", "When a task finishes", "Steps its worker does before it says the task is ready.", textarea("task.finish", 64))))
+      .child(section("Review",
+        setting("review.on", "Review", "A second agent reviews each task before it reaches you.", chips("review.on", [["true", "On"], ["false", "Off"]]), true),
+        setting("review.rounds", "Fix rounds", "How many times a review may send work back.", stepper("review.rounds", 0), true),
+        setting("review.must_fix", "Must fix", "Findings at these levels go back to the worker.", (() => {
+          const set = value("review.must_fix").split(",").filter(Boolean);
+          return h_flex().gap(4).children(["blocker", "major", "minor"].map((l) =>
+            this.chip(`dk-p-mf-${l}`, l, set.includes(l), (_e, cx) =>
+              this.setPref(cx, "review.must_fix", (set.includes(l) ? set.filter((x) => x !== l) : [...set, l]).join(",")), t)));
+        })(), true),
+        setting(["review.agent", "review.model", "review.effort"], "Reviewer", "A stronger model here catches more.", role("review"))))
+      .child(section("Merge",
+        setting("merge", "Merge", "What happens when a task is ready.", chips("merge", [["ask", "Ask me"], ["checks", "After checks"], ["auto", "On its own"]])),
+        setting("pr", "Pull request per task", "Pushed and opened at ready; Accept squash-merges it.", chips("pr", [["true", "On"], ["false", "Off"]]), true)))
+      .child(section("Captain & autopilot",
+        setting(["captain.agent", "captain.model", "captain.effort"], "Captain", "Turns requests into tasks; wakes on autopilot.", role("captain")),
+        setting("autopilot.every", "Wake every", "Besides each ready, done or failed task. Like 30m or 2h.",
+          p.inputs["autopilot.every"] ? Input.new(p.inputs["autopilot.every"]).w(90).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5) : div(), true),
+        setting("autopilot.rules", "Rules", "What the captain keeps to on every wake.", textarea("autopilot.rules", 200))));
   }
+
+  small(text, t) { return div().text_size(11.5).text_color(t.dim).child(text); }
 
   tick() {
     const where = [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
@@ -309,7 +330,7 @@ export default class Docket extends View {
       try {
         const r = await exec("docket", args, { on: machine || null, timeout: 60000 });
         if (r.code !== 0) this.message = (r.stderr || r.stdout).trim().replace(/^docket: /, "");
-        else if (done) done();
+        else if (done) done(cx); // its own cx: never one from an earlier call
       } catch (e) {
         this.message = String(e.message ?? e);
       }
