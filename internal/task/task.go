@@ -1,0 +1,249 @@
+// Package task holds a docket task and the rules that move it between states.
+// Everything here is pure: no I/O, no clock reads, so the rules need no fakes.
+package task
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+type State string
+
+const (
+	Todo      State = "todo"      // an idea, waits for someone to start it
+	Queued    State = "queued"    // starts when a slot is free
+	Running   State = "running"   // a worker has it
+	Review    State = "review"    // a reviewer has it
+	Ready     State = "ready"     // waits for the person's accept
+	Done      State = "done"      // accepted
+	Failed    State = "failed"    // an agent died or stalled
+	Cancelled State = "cancelled" // stopped by someone
+)
+
+// Start says what happens to a new task.
+type Start string
+
+const (
+	Manual Start = "manual" // stays todo
+	Next   Start = "next"   // queued, ahead of auto tasks
+	Auto   Start = "auto"   // queued
+)
+
+func (s Start) Valid() bool { return s == Manual || s == Next || s == Auto }
+
+type Level string
+
+const (
+	Blocker Level = "blocker"
+	Major   Level = "major"
+	Minor   Level = "minor"
+)
+
+func (l Level) Valid() bool { return l == Blocker || l == Major || l == Minor }
+
+type Finding struct {
+	Level Level  `json:"level"`
+	Text  string `json:"text"`
+	Round int    `json:"round"`
+}
+
+type Task struct {
+	ID       string    `json:"id"`
+	Repo     string    `json:"repo"`
+	Machine  string    `json:"machine"`
+	Title    string    `json:"title"`
+	Prompt   string    `json:"prompt"`
+	State    State     `json:"state"`
+	Start    Start     `json:"start"`
+	Agent    string    `json:"agent"`
+	Model    string    `json:"model"`
+	Review   bool      `json:"review"`
+	Round    int       `json:"round"`  // reviews started so far
+	Rounds   int       `json:"rounds"` // fix rounds a review may ask for
+	MustFix  []Level   `json:"must_fix"`
+	Branch   string    `json:"branch"`
+	Worktree string    `json:"worktree"`
+	Terminal string    `json:"terminal"`
+	Status   string    `json:"status"`
+	Proof    string    `json:"proof"`
+	Findings []Finding `json:"findings"`
+	Feedback []string  `json:"feedback"`
+	Created  string    `json:"created"`
+	Updated  string    `json:"updated"`
+}
+
+// NeedsYou says why the person must act on the task, or "" when nothing waits
+// on them. An agent waiting for a reply is herdr's to know, not docket's.
+func (t Task) NeedsYou() string {
+	switch t.State {
+	case Ready:
+		return "accept"
+	case Failed:
+		return "failed"
+	}
+	return ""
+}
+
+// Active reports whether the task holds a slot (an agent is working on it).
+func (t Task) Active() bool { return t.State == Running || t.State == Review }
+
+// ErrTransition is returned when a command does not apply to a task's state.
+var ErrTransition = errors.New("transition not allowed")
+
+func refuse(t Task, what string) error {
+	return fmt.Errorf("%w: %s %s while %s", ErrTransition, what, t.ID, t.State)
+}
+
+func (t Task) Queue(next bool) (Task, error) {
+	if t.State != Todo {
+		return t, refuse(t, "start")
+	}
+	t.State = Queued
+	if next {
+		t.Start = Next
+	} else {
+		t.Start = Auto
+	}
+	return t, nil
+}
+
+func (t Task) Begin() (Task, error) {
+	if t.State != Queued {
+		return t, refuse(t, "begin")
+	}
+	t.State = Running
+	return t, nil
+}
+
+func (t Task) SetStatus(msg string) (Task, error) {
+	if t.State != Running {
+		return t, refuse(t, "status")
+	}
+	t.Status = msg
+	return t, nil
+}
+
+// Finish is the worker saying it is done: review when on, else ready.
+func (t Task) Finish(proof string) (Task, error) {
+	if t.State != Running {
+		return t, refuse(t, "ready")
+	}
+	t.Proof = proof
+	if !t.Review {
+		t.State = Ready
+		return t, nil
+	}
+	t.State = Review
+	t.Round++
+	return t, nil
+}
+
+func (t Task) AddFinding(l Level, text string) (Task, error) {
+	if t.State != Review {
+		return t, refuse(t, "finding")
+	}
+	t.Findings = append(t.Findings, Finding{Level: l, Text: text, Round: t.Round})
+	return t, nil
+}
+
+// Verdict ends a review. A fail sends the task back to its worker only when
+// this round found something the task must fix and a fix round is left;
+// otherwise the task goes to the person with its findings.
+func (t Task) Verdict(pass bool) (Task, error) {
+	if t.State != Review {
+		return t, refuse(t, "verdict")
+	}
+	if !pass && t.Round <= t.Rounds && t.blocking() {
+		t.State = Running
+		return t, nil
+	}
+	t.State = Ready
+	return t, nil
+}
+
+func (t Task) blocking() bool {
+	for _, f := range t.Findings {
+		if f.Round == t.Round && slices.Contains(t.MustFix, f.Level) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t Task) Accept() (Task, error) {
+	if t.State != Ready {
+		return t, refuse(t, "accept")
+	}
+	t.State = Done
+	return t, nil
+}
+
+func (t Task) Reject(feedback string) (Task, error) {
+	if t.State != Ready {
+		return t, refuse(t, "reject")
+	}
+	t.Feedback = append(t.Feedback, feedback)
+	t.State = Running
+	return t, nil
+}
+
+func (t Task) Cancel() (Task, error) {
+	if t.State == Done || t.State == Cancelled {
+		return t, refuse(t, "cancel")
+	}
+	t.State = Cancelled
+	return t, nil
+}
+
+// ToStart picks which queued tasks begin, given the active count and the slot
+// limit: next before auto, then oldest first. tasks must be in creation order.
+func ToStart(tasks []Task, max int) []Task {
+	free := max
+	var queued []Task
+	for _, t := range tasks {
+		if t.Active() {
+			free--
+		}
+		if t.State == Queued {
+			queued = append(queued, t)
+		}
+	}
+	if free <= 0 {
+		return nil
+	}
+	slices.SortStableFunc(queued, func(a, b Task) int {
+		return rank(a) - rank(b)
+	})
+	return queued[:min(free, len(queued))]
+}
+
+func rank(t Task) int {
+	if t.Start == Next {
+		return 0
+	}
+	return 1
+}
+
+// Prefix makes a task id prefix from a repo folder name: the initials of its
+// words ("frk_portal" → "FP"), or its first two letters for a single word.
+func Prefix(folder string) string {
+	words := strings.FieldsFunc(folder, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	var b strings.Builder
+	switch len(words) {
+	case 0:
+		return "T"
+	case 1:
+		rs := []rune(words[0])
+		b.WriteString(string(rs[:min(2, len(rs))]))
+	default:
+		for _, w := range words {
+			b.WriteRune([]rune(w)[0])
+		}
+	}
+	return strings.ToUpper(b.String())
+}
