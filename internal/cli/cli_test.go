@@ -35,6 +35,8 @@ run)
   n=$(cat "$FAKEHC/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKEHC/n"
   echo "{\"address\":\"t$n\"}" ;;
 get)
+  [ -e "$FAKEHC/down" ] && { echo "core not running" >&2; exit 1; }
+  [ -e "$FAKEHC/gone-$2" ] && { echo '{"error":{"kind":"not_found"}}'; exit 3; }
   if [ -e "$FAKEHC/dead-$2" ]; then echo '{"state":"finished"}'; else echo '{"state":"live"}'; fi ;;
 esac
 `

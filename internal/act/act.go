@@ -173,9 +173,14 @@ func (a Act) StartWorker(ctx context.Context, t task.Task, note string) (task.Ta
 // Tell sends note to the worker, starting a new one in the same worktree when
 // the old one has ended.
 func (a Act) Tell(ctx context.Context, t task.Task, note string) (task.Task, error) {
-	if t.Terminal != "" && a.Alive(ctx, t.Terminal) {
-		if _, err := run(ctx, "", "hc", "send", t.Terminal, note); err == nil {
-			return t, nil
+	if t.Terminal != "" {
+		alive, err := a.Alive(ctx, t.Terminal)
+		if err != nil {
+			return t, err
+		}
+		if alive {
+			_, err := run(ctx, "", "hc", "send", t.Terminal, note)
+			return t, err
 		}
 	}
 	return a.StartWorker(ctx, t, note)
@@ -191,14 +196,23 @@ func (a Act) StartReviewer(ctx context.Context, t task.Task) (task.Task, error) 
 	return t, nil
 }
 
-// Alive reports whether the terminal at addr still runs its program.
-func (a Act) Alive(ctx context.Context, addr string) bool {
-	out, err := run(ctx, "", "hc", "get", addr, "--json")
+// Alive reports whether the terminal at addr still runs its program. A
+// terminal herdr-core doesn't know (exit 3) or that finished is not alive;
+// any other failure (hc missing, core down) is an error, never a death.
+func (a Act) Alive(ctx context.Context, addr string) (bool, error) {
+	cmd := exec.CommandContext(ctx, "hc", "get", addr, "--json")
+	out, err := cmd.Output()
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 3 {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, fmt.Errorf("hc get %s: %v", addr, err)
 	}
 	var r struct{ State string }
-	return json.Unmarshal([]byte(out), &r) == nil && r.State == "live"
+	if err := json.Unmarshal(out, &r); err != nil {
+		return false, fmt.Errorf("hc get %s: %v", addr, err)
+	}
+	return r.State == "live", nil
 }
 
 // Kill ends the terminal at addr; one already gone is fine.

@@ -27,7 +27,7 @@ verdict the mechanics imply.
 `task` skill — because an agent that does not know it exists will keep filing
 near-copies.
 
-**Status:** accepted
+**Status:** superseded by [0007](0007-v2-is-a-rewrite-on-hc-and-sqlite.md) (v2 drops the queue backends)
 
 ## Considered options
 

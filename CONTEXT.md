@@ -1,64 +1,52 @@
 # herdr-docket
 
-A shared task queue worked by your coding agents. The queue lives in a backend
-(a Backlog.md project or a Basecamp project) and the fleet keeps no copy of it.
+Coding tasks handed to agents in Herdr, reviewed and proven before a person
+accepts them. One CLI, `docket`, over one SQLite database per machine.
 
-## The queue
-
-**Queue**:
-The shared list of work the fleet draws from, living entirely in one backend.
-It is the source of truth: the fleet reads it, writes to it, and keeps no
-mirror of it.
-_Avoid_: backlog, board, sprint
+## Words
 
 **Task**:
-One unit of work in the queue.
-_Avoid_: item, ticket, card, issue, to-do
+One change someone asked for, worked in its own git worktree and branch.
+_Avoid_: item, ticket, card, issue
 
-**Open**:
-A task that still owes work. The only thing the fleet reads to decide whether
-to pick a task up.
-_Avoid_: unfinished, active, pending, in-progress
+**State**:
+Where a task stands: todo, queued, running, review, ready, done, failed,
+cancelled. Only a `docket` command moves it, and each move is one transaction.
+_Avoid_: status, phase, column
 
-**Phase**:
-Where a task stands, in the fleet's words: _To Do_ and _In Progress_, plus the
-three endings it shares with Verdict. Display only — nothing about a phase
-decides what runs.
-_Avoid_: status, state, column
+**Status**:
+The worker's own line on what it is doing now (`docket status`). Display only.
 
-**Verdict**:
-How a run ended its task: _done_, _failed_ or _blocked_. Best-effort — a
-backend that cannot record one leaves it empty.
-_Avoid_: result, outcome, resolution
+**Start**:
+What a new task does: manual (stays todo), next (queued ahead), auto (queued).
 
-**Priority**:
-How soon a task wants to run, as the queue backend ranks it. The fleet carries
-the rank and never the backend's word for it.
-_Avoid_: severity, urgency, weight
+**Captain**:
+The agent that turns a person's requests into tasks for one repo. It never
+writes code.
 
-**Criteria**:
-A task's acceptance criteria. Read-only to the fleet: a run never edits them,
-and the verdict and its evidence go in the closing note.
-_Avoid_: checklist, steps, subtasks
+**Worker**:
+The agent working one task in its worktree. It reports with `status` and
+`ready`.
 
-## The workers
+**Reviewer**:
+A read-only agent that reviews one round of a task's work with `finding`,
+then ends with `verdict`.
 
-**Fleet**:
-The named agents that work one queue.
+**Finding**:
+One problem a reviewer reports, at a level: blocker, major or minor.
 
-**Agent**:
-One named worker: the parameters a run needs, plus the persona the prompt
-opens with.
-_Avoid_: worker, bot
+**Round**:
+One review. `rounds` is how many fix rounds a review may ask for, and
+`must_fix` is the levels that send a task back.
 
-**Assignee**:
-The agent a task names as its owner. A task naming nobody goes to the default
-agent when one is configured, and waits for a human otherwise.
-_Avoid_: owner, runner
+**Proof**:
+The worker's Markdown account of what changed and how it was checked. docket
+keeps a copy outside the worktree.
 
-**Run**:
-One execution of a task by an agent. Strictly one at a time per checkout.
-_Avoid_: job, session, execution
+**Needs you**:
+A task waiting on the person: ready (accept it), failed, or its agent waiting
+for a reply.
 
-**Board**:
-The interactive view of the queue.
+**Tick**:
+Recovery: it fails tasks whose agent has ended and starts queued tasks in free
+slots.

@@ -16,8 +16,7 @@ jobs:
         with:
           go-version: "1.26"
 
-      # The same four assets scripts/install.sh looks for, under the version
-      # this tag names, with the checksums it verifies the download against.
+      # One docket binary per platform, with their checksums.
       - name: Build binaries
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -26,9 +25,9 @@ jobs:
             os="${target%/*}"; arch="${target#*/}"
             GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 \
               go build -trimpath -ldflags "-s -w -X main.Version=${version}" \
-              -o "dist/herdr-docket_${os}_${arch}" .
+              -o "dist/docket_${os}_${arch}" ./cmd/docket
           done
-          cd dist && sha256sum herdr-docket_* > checksums.txt
+          cd dist && sha256sum docket_* > checksums.txt
 
       # The CHANGELOG is written for someone using the plugin; a generated
       # list of commit subjects is not. Fall back to one only if this tag has

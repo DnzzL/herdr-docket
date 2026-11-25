@@ -10,7 +10,7 @@ request **per task**. The rule that settles both: pay per-task requests only
 where a single task is already being read for a decision that needs it, never
 on the poll.
 
-**Status:** accepted
+**Status:** superseded by [0007](0007-v2-is-a-rewrite-on-hc-and-sqlite.md) (v2 drops the queue backends)
 
 ## Considered options
 

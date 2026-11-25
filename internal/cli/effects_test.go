@@ -220,3 +220,19 @@ func TestLsFindsTheRepoFromASubfolderOrAWorktree(t *testing.T) {
 		}
 	}
 }
+
+// A herdr-core that can't be asked must never look like dead agents.
+func TestTickLeavesTasksAloneWhenHCFails(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	os.WriteFile(filepath.Join(e.hc, "down"), nil, 0o644)
+	if _, _, code := e.run(nil, "tick"); code == 0 {
+		t.Errorf("tick with hc down: exit 0, want an error")
+	}
+	e.wantState(id, "running")
+
+	os.Remove(filepath.Join(e.hc, "down"))
+	os.WriteFile(filepath.Join(e.hc, "gone-t1"), nil, 0o644) // unknown to the core: dead
+	e.ok(nil, "tick")
+	e.wantState(id, "failed")
+}

@@ -30,7 +30,7 @@ Creating into one of several queues goes through `CreateIn`, the
 keeps its ids. `sources:` always produces a prefix, even with one entry,
 because a name is a name. The two blocks are mutually exclusive.
 
-**Status:** accepted
+**Status:** superseded by [0007](0007-v2-is-a-rewrite-on-hc-and-sqlite.md) (v2 drops the queue backends)
 
 ## Considered options
 

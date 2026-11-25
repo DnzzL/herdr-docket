@@ -592,8 +592,15 @@ func (c *cmd) tick(ctx context.Context, args []string) error {
 			errs = append(errs, err)
 			continue
 		}
-		if addr != "" && a.Alive(ctx, addr) {
-			continue
+		if addr != "" {
+			alive, err := a.Alive(ctx, addr)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %v (left as is)", t.ID, err))
+				continue
+			}
+			if alive {
+				continue
+			}
 		}
 		seen := t
 		_, err = c.mutate(ctx, t.ID, func(now task.Task) (task.Task, error) {

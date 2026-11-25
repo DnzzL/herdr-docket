@@ -2,7 +2,18 @@
 
 What changed for someone using the plugin. Dates are release dates.
 
-## v0.4.0 — unreleased
+## v2.0.0 — unreleased
+
+- **A rewrite.** docket now hands coding tasks to agents in their own git
+  worktrees, has a second agent review them, and waits for you to accept the
+  proof. Accepting merges the work. The Backlog.md and Basecamp queues, the
+  herdr TUI plugin and the daemon are gone. v0.4.0 is the last version with
+  them.
+- A Tasks panel for herdr-app (`mod/docket`), with the proof rendered as Markdown.
+- Any agent CLI through `[agents.<name>]` in `~/.config/docket/config.toml`.
+- `docket --on <machine>` runs a command on another herdr machine.
+
+## v0.4.0 — 2026-11-25
 
 - **The plugin is `herdr-docket`, where it was `herdr-fleet`.** The id moves
   with it — `dnzzl.herdr-docket` — so the config dir, the state dir, and every
