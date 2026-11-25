@@ -548,6 +548,25 @@ export default class Docket extends View {
     });
   }
 
+  // Diff lines, colored like herdr's Changes.
+  diffLines(lines, t) {
+    return lines.map((l, i) => {
+      const k = l[0];
+      return div().id(`dk-dln-${i}`).px(8).whitespace_nowrap()
+        .font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
+        .when(k === "+", (e) => e.bg(t.ansi2 + "18")).when(k === "-", (e) => e.bg(t.ansi1 + "18"))
+        .when(k === "@", (e) => e.text_color(t.dim)).child(l || " ");
+    });
+  }
+
+  // Markdown whose ```diff blocks are drawn as colored diffs.
+  markdownWithDiffs(id, text, t) {
+    const parts = text.split(/^```diff[^\n]*\n([\s\S]*?)^```[ \t]*$/m);
+    return v_flex().gap(6).children(parts.map((p, i) => i % 2
+      ? v_flex().id(`${id}-d${i}`).rounded(6).bg(t.surface).py(4).overflow_x_scrollbar().children(this.diffLines(p.replace(/\n$/, "").split("\n"), t))
+      : p.trim() ? TextView.markdown(`${id}-m${i}`, p).selectable(true) : div()));
+  }
+
   changes(task, t, cx) {
     this.loadDiff(task, cx);
     const d = this.diff[this.diffKey(task)];
@@ -578,13 +597,7 @@ export default class Docket extends View {
       if (!lines) { view.child(div().pl(24).text_color(t.dim).child("Loading…")); continue; }
       const cut = !d.all[f.path] && lines.length > DIFF_SHOWN;
       view.child(v_flex().id(`dk-dl-${f.path}`).rounded(6).bg(t.background).py(4).overflow_x_scrollbar()
-        .font_family(settings().font_family ?? "JetBrains Mono").text_size(11)
-        .children((cut ? lines.slice(0, DIFF_SHOWN) : lines).map((l, i) => {
-          const k = l[0];
-          return div().id(`dk-dln-${i}`).px(8).whitespace_nowrap()
-            .when(k === "+", (e) => e.bg(t.ansi2 + "18")).when(k === "-", (e) => e.bg(t.ansi1 + "18"))
-            .when(k === "@", (e) => e.text_color(t.dim)).child(l || " ");
-        }))
+        .children(this.diffLines(cut ? lines.slice(0, DIFF_SHOWN) : lines, t))
         .when(cut, (el) => el.child(div().id(`dk-dall-${f.path}`).px(8).pt(4).text_color(t.accent).cursor_pointer()
           .on_click((_e, cx) => { d.all[f.path] = true; cx.notify(); }).child(`Show all ${lines.length} lines`))));
     }
@@ -656,7 +669,7 @@ export default class Docket extends View {
         .on_click((_e, cx) => { this.shapeOpen = !this.shapeOpen; cx.notify(); })
         .child(div().w(10).child(this.shapeOpen ? "⌄" : "›")).child("Shape"));
       if (this.shapeOpen) body.child(div().p(10).rounded(8).bg(t.background)
-        .child(TextView.markdown(`dk-shape-${task.id}`, shape).selectable(true)));
+        .child(this.markdownWithDiffs(`dk-shape-${task.id}`, shape, t)));
     }
     if (task.branch && task.base) body.child(section("Changes")).child(this.changes(task, t, cx));
     if (task.prompt) {
