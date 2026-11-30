@@ -228,7 +228,7 @@ export default class Docket extends View {
 
   // Text fields, made when the settings load (never during render).
   makeInput(key, value) {
-    const TEXT = ["autopilot.every"];
+    const TEXT = ["autopilot.every", "accept.check", "accept.check_timeout"];
     const multi = ["autopilot.rules", "review.rules", "task.setup", "task.finish"].includes(key);
     if (!multi && !TEXT.includes(key)) return null;
     const HINTS = {
@@ -236,6 +236,8 @@ export default class Docket extends View {
       "task.finish": "e.g. run the linter and the tests; fix what they report",
       "review.rules": "e.g. a UI change has before and after screenshots, taken off production",
       "autopilot.every": "60m",
+      "accept.check": "e.g. go test ./...",
+      "accept.check_timeout": "10m",
     };
     const st = multi ? TextareaState.new({ value, placeholder: HINTS[key] ?? "" }) : InputState.new({ value, placeholder: HINTS[key] ?? "" });
     st.focused = false;
@@ -339,6 +341,11 @@ export default class Docket extends View {
       .child(section("Merge",
         setting("merge", "Merge", "What happens when a task is ready.", chips("merge", [["ask", "Ask me"], ["checks", "After checks"], ["auto", "On its own"]])),
         setting("pr", "Pull request per task", "Pushed and opened at ready; Accept squash-merges it.", chips("pr", [["true", "On"], ["false", "Off"]]), true)))
+      .child(section("Accept",
+        setting("accept.check", "Check before merging", "Runs on the rebased tip before Accept merges. A failure blocks the accept. Empty: none. Not run when pull requests are on.",
+          p.inputs["accept.check"] ? Input.new(p.inputs["accept.check"]).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5) : div()),
+        setting("accept.check_timeout", "Check time limit", "The check is stopped after this long. Like 10m.",
+          p.inputs["accept.check_timeout"] ? Input.new(p.inputs["accept.check_timeout"]).w(90).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5) : div(), true)))
       .child(section("Captain & autopilot",
         setting(["captain.agent", "captain.model", "captain.effort"], "Captain", "Turns requests into tasks; wakes on autopilot.", role("captain")),
         setting("autopilot.every", "Wake every", "Besides each ready, done or failed task. Like 30m or 2h.",
@@ -632,6 +639,23 @@ export default class Docket extends View {
       actions.child(this.button("dk-cancel", "Cancel", false, (_e, cx) => this.act(cx, m, ["cancel", task.id]), t));
     }
 
+    const all = task.findings || [];
+    const open = all.filter((f) => f.state === "open");
+    const hot = open.filter((f) => f.level === "blocker" || f.level === "major");
+    const closed = all.length - open.length;
+    const levels = ["blocker", "major", "minor"].map((l) => [l, open.filter((f) => f.level === l).length]).filter(([, c]) => c);
+    const dkey = this.diffKey(task);
+    const stat = this.diff[dkey]?.files;
+    const fold = (id, title, isOpen, toggle) => h_flex().id(id).pt(14).pb(4).gap(6).cursor_pointer().text_size(11.5).text_color(t.dim)
+      .on_click((_e, cx) => { toggle(); cx.notify(); })
+      .child(div().w(10).child(isOpen ? "⌄" : "›")).child(title);
+    const folds = (this.folds ??= {});
+    const flip = (k) => () => { folds[k] = !folds[k]; };
+    const summary = [];
+    if (task.status && !n) summary.push(task.status);
+    if (all.length) summary.push(open.length ? `${open.length} open: ${levels.map(([l, c]) => `${c} ${l}`).join(", ")}` : "No open findings");
+    if (stat?.length) summary.push(`${stat.length} files · +${stat.reduce((x, f) => x + f.add, 0)} −${stat.reduce((x, f) => x + f.del, 0)}`);
+
     const body = v_flex().id("dk-detail").flex_1().min_h(0).overflow_y_scrollbar().px(14).pb(16)
       .child(h_flex().id("dk-back").pt(12).pb(6).gap(6).cursor_pointer().text_color(t.muted)
         .on_click((_e, cx) => { this.open = null; cx.notify(); }).child("‹ Tasks"))
@@ -643,39 +667,10 @@ export default class Docket extends View {
       .when(Boolean(n), (el) => el.child(div().mt(8).px(9).py(6).rounded(7).bg(t.raised).text_color(n === "accept" ? t.foreground : t.blocked)
         .child({ accept: task.state === "running" ? "Its pull request is merged: accept to finish, or open the conversation." : "Ready: read the proof, then accept or send it back.", failed: `Failed: ${short(task.status)}`, reply: "The agent waits for your reply: open the conversation.", idle: "The worker stopped while the task runs: open the conversation.", closed: "Its pull request was closed: cancel the task, or open the conversation.", newer: "Merged PR has newer commits: open the conversation or cancel." }[n])))
       .child(div().pt(10).child(actions))
-      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(short(this.message))));
+      .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(short(this.message))))
+      .when(summary.length > 0, (el) => el.child(v_flex().id("dk-summary").pt(10).gap(2).text_size(12)
+        .children(summary.map((x, i) => div().text_color(i === 1 && hot.length ? t.blocked : t.foreground).child(x)))));
 
-    if (task.state === "ready") {
-      body.child(section("Send it back"))
-        .child(h_flex().gap(6)
-          .child(Input.new(this.feedback).flex_1().h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5))
-          .child(this.button("dk-reject", "Send back", false, (_e, cx) => {
-            const why = this.feedback.value().trim();
-            if (!why) { this.message = "Say what should change first."; cx.notify(); return; }
-            this.act(cx, m, ["reject", task.id, why], () => this.feedback.set_value(""));
-          }, t)));
-    }
-    if (task.status && !n) body.child(section("Now")).child(div().child(task.status));
-    const all = task.findings || [];
-    const open = all.filter((f) => f.state === "open");
-    const shown = this.allFindings ? all : open;
-    if (all.length) {
-      body.child(section("Review findings"));
-      if (all.length > open.length) {
-        body.child(div().id("dk-f-all").pb(4).text_size(11.5).text_color(t.dim).cursor_pointer()
-          .on_click((_e, cx) => { this.allFindings = !this.allFindings; cx.notify(); })
-          .child(this.allFindings ? "Show open only" : `Show ${all.length - open.length} fixed or wontfix`));
-      }
-      body.children(shown.map((f, i) =>
-        h_flex().id(`dk-f-${i}`).gap(8).py(3).items_start()
-          .child(div().flex_none().w(56).text_size(11.5).text_color(f.state !== "open" ? t.dim : f.level === "minor" ? t.dim : t.blocked).child(`F${f.id} ${f.level}`))
-          .child(v_flex().flex_1().min_w(0)
-            .child(div().child(f.state === "open" ? f.text : `[${f.state}] ${f.text}`))
-            .when(Boolean(f.evidence) && f.state !== "open", (el) => el.child(div().text_size(11.5).text_color(t.dim).child(f.evidence))))));
-    }
-    if (task.feedback?.length) {
-      body.child(section("Sent back")).children(task.feedback.map((f, i) => div().id(`dk-fb-${i}`).py(2).child(`• ${f}`)));
-    }
     if (task.proof) {
       body.child(section("Proof"))
         .child(div().p(10).rounded(8).bg(t.background)
@@ -690,8 +685,50 @@ export default class Docket extends View {
         .child(this.markdownWithDiffs(`dk-shape-${task.id}`, shape, t)));
     }
     if (task.branch && task.base) body.child(section("Changes")).child(this.changes(task, t, cx));
+
+    if (all.length) {
+      // collapsed, but open blocker/major findings are never hidden
+      const fOpen = Boolean(folds.findings) || hot.length > 0;
+      const row = (f, i) => h_flex().id(`dk-f-${i}`).gap(8).py(3).items_start()
+        .child(div().flex_none().w(56).text_size(11.5).text_color(f.state !== "open" ? t.dim : f.level === "minor" ? t.dim : t.blocked).child(`F${f.id} ${f.level}`))
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().child(f.state === "open" ? f.text : `[${f.state}] ${f.text}`))
+          .when(Boolean(f.evidence) && f.state !== "open", (el) => el.child(div().text_size(11.5).text_color(t.dim).child(f.evidence))));
+      body.child(fold("dk-findings", `Review findings (${all.length})`, fOpen, flip("findings")));
+      if (fOpen) {
+        if (closed > 0) {
+          body.child(div().id("dk-f-all").pb(4).text_size(11.5).text_color(t.dim).cursor_pointer()
+            .on_click((_e, cx) => { this.allFindings = !this.allFindings; cx.notify(); })
+            .child(this.allFindings ? "Show open only" : `Show ${closed} fixed or wontfix`));
+        }
+        body.children((this.allFindings ? all : open).map(row));
+      }
+    }
+
+    if (task.feedback?.length) {
+      const o = Boolean(folds.sent);
+      body.child(fold("dk-sent", `Sent back (${task.feedback.length})`, o, flip("sent")));
+      if (o) body.children(task.feedback.map((f, i) => div().id(`dk-fb-${i}`).py(2).child(`• ${f}`)));
+    }
     if (task.prompt) {
-      body.child(section("Asked")).child(TextView.markdown(`dk-prompt-${task.id}`, task.prompt).selectable(true));
+      const lines = task.prompt.split("\n");
+      const long = lines.length > 3;
+      const all3 = Boolean(folds.asked);
+      body.child(section("Asked"))
+        .child(TextView.markdown(`dk-prompt-${task.id}-${all3}`, long && !all3 ? lines.slice(0, 3).join("\n") + "\n…" : task.prompt).selectable(true));
+      if (long) body.child(div().id("dk-asked-all").pt(4).text_size(11.5).text_color(t.accent).cursor_pointer()
+        .on_click((_e, cx) => { folds.asked = !folds.asked; cx.notify(); }).child(all3 ? "Show less" : `Show all ${lines.length} lines`));
+    }
+
+    if (task.state === "ready") {
+      body.child(section("Send it back"))
+        .child(h_flex().gap(6)
+          .child(Input.new(this.feedback).flex_1().h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5))
+          .child(this.button("dk-reject", "Send back", false, (_e, cx) => {
+            const why = this.feedback.value().trim();
+            if (!why) { this.message = "Say what should change first."; cx.notify(); return; }
+            this.act(cx, m, ["reject", task.id, why], () => this.feedback.set_value(""));
+          }, t)));
     }
     return body;
   }
