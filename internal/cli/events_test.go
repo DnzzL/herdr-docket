@@ -32,6 +32,7 @@ func TestEveryTransitionIsAnEvent(t *testing.T) {
 	e.ok(reviewer(id), "finding", "major", "cache never expires")
 	e.ok(reviewer(id), "verdict", "fail")
 	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "resolve", "F1", "fixed", "ok")
 	e.ok(reviewer(id), "verdict", "pass")
 	e.ok(nil, "reject", id, "also the empty list")
 	e.ok(worker(id), "ready", "--proof", e.proof())
@@ -156,7 +157,7 @@ func TestAFixReachesAnIdleWorkerWithNoHumanStep(t *testing.T) {
 	e.ok(worker(id), "ready", "--proof", e.proof())
 	e.ok(reviewer(id), "finding", "blocker", "data loss")
 	e.ok(reviewer(id), "verdict", "fail")
-	if log := e.hcLog(); !strings.Contains(log, "send t1 Review round 1 found:\n- [blocker] data loss") {
+	if log := e.hcLog(); !strings.Contains(log, "send t1 Review round 1 found:\n- F1 [blocker] data loss") {
 		t.Fatalf("worker not told:\n%s", log)
 	}
 	if tk := e.show(id); tk.State != "running" || tk.Status != "fixing review round 1" {
@@ -188,7 +189,7 @@ func TestVerdictSurvivesItsReviewerBeingKilled(t *testing.T) {
 		t.Fatal("the fake hc kill should have ended docket")
 	}
 	log := e.hcLog()
-	send, kill := strings.Index(log, "send t1 Review round 1 found:\n- [major] cache never expires"), strings.Index(log, "kill t2")
+	send, kill := strings.Index(log, "send t1 Review round 1 found:\n- F1 [major] cache never expires"), strings.Index(log, "kill t2")
 	if send < 0 || kill < 0 || send > kill {
 		t.Fatalf("the findings must reach the worker before the reviewer is killed:\n%s", log)
 	}
@@ -201,6 +202,7 @@ func TestVerdictSurvivesItsReviewerBeingKilled(t *testing.T) {
 
 	// a pass: the person is notified and the state saved before the kill
 	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "resolve", "F1", "fixed", "ok")
 	if verdict(id, "pass") == nil {
 		t.Fatal("the fake hc kill should have ended docket")
 	}

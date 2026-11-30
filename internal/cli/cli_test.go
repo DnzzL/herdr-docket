@@ -648,7 +648,7 @@ func TestStatusNeverContradictsTheState(t *testing.T) {
 		{func() { e.ok(worker(id), "ready", "--proof", e.proof()) }, "review", "in review, round 1"},
 		{func() { e.ok(reviewer(id), "finding", "major", "x"); e.ok(reviewer(id), "verdict", "fail") }, "running", "fixing review round 1"},
 		{func() { e.ok(worker(id), "ready", "--proof", e.proof()) }, "review", "in review, round 2"},
-		{func() { e.ok(reviewer(id), "verdict", "pass") }, "ready", "ready to accept"},
+		{func() { e.ok(reviewer(id), "resolve", "F1", "fixed", "ok"); e.ok(reviewer(id), "verdict", "pass") }, "ready", "ready to accept"},
 		{func() { e.ok(nil, "reject", id, "more") }, "running", "sent back: more"},
 		{func() { e.ok(worker(id), "ready", "--proof", e.proof()); e.ok(reviewer(id), "verdict", "pass") }, "ready", "ready to accept"},
 		{func() { e.ok(nil, "accept", id) }, "done", "accepted"},
