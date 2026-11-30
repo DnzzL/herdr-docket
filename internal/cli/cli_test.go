@@ -478,3 +478,22 @@ func TestReadyConfirmsNewStateAndRound(t *testing.T) {
 		t.Fatalf("ready without review printed %q", out)
 	}
 }
+
+func TestLsNamesTheRepoAndHintsOutsideOne(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x")
+	real, _ := filepath.EvalSymlinks(e.repo)
+	out := e.ok(nil, "ls", "--repo", e.repo)
+	if !strings.HasPrefix(out, "repo "+real+"\n") || !strings.Contains(out, id) {
+		t.Fatalf("ls --repo: %q, want a repo header then %s", out, id)
+	}
+
+	t.Chdir(t.TempDir()) // not a git repo
+	want := "no repo here: use --repo DIR or --all\n"
+	if out := e.ok(nil, "ls"); out != want {
+		t.Fatalf("ls outside a repo: %q, want %q", out, want)
+	}
+	if out := e.ok(nil, "ls", "--all"); !strings.Contains(out, id) || strings.Contains(out, "no repo here") {
+		t.Fatalf("ls --all: %q", out)
+	}
+}

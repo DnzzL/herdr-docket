@@ -67,6 +67,9 @@ func RepoRoot(ctx context.Context, dir string) string {
 	return dir
 }
 
+// InGit reports whether dir is inside a git repo.
+func InGit(ctx context.Context, dir string) bool { return isGit(ctx, dir) }
+
 func isGit(ctx context.Context, dir string) bool {
 	_, err := git(ctx, dir, "rev-parse", "--git-dir")
 	return err == nil

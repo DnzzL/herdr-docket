@@ -867,7 +867,14 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 		if dir, err = repoDir(*repo); err != nil {
 			return err
 		}
+		if *repo == "" && !*asJSON && !act.InGit(ctx, dir) {
+			fmt.Fprintln(c.out, "no repo here: use --repo DIR or --all")
+			return nil
+		}
 		dir = act.RepoRoot(ctx, dir)
+		if !*asJSON {
+			fmt.Fprintf(c.out, "repo %s\n", dir)
+		}
 	}
 	var tasks []task.Task
 	err := c.st.Do(ctx, func(x *store.Tx) error {
