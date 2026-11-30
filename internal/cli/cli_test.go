@@ -149,6 +149,7 @@ type task struct {
 	Worktree string    `json:"worktree"`
 	Branch   string    `json:"branch"`
 	PR       string    `json:"pr"`
+	PRState  string    `json:"pr_state"`
 	Round    int       `json:"round"`
 	Status   string    `json:"status"`
 	NeedsYou *string   `json:"needs_you"`

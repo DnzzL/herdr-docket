@@ -136,8 +136,8 @@ docket events [--repo DIR] --follow    # only the ones to come, until stopped
 ```
 
 A line is: time, task, `from→to`, review round, reason. `to` is a state, or
-`idle` when a running task's worker has stopped, `pr-merged` or `pr-closed`
-when its pull request was settled elsewhere (see below).
+`idle` when a running task's worker has stopped, `pr-merged`, `pr-newer` or
+`pr-closed` when its pull request was settled elsewhere (see below).
 
 ## Keep it moving: `tick`
 

@@ -485,7 +485,7 @@ func (a Act) MergePR(ctx context.Context, t task.Task) error {
 		if why := a.Unpublished(ctx, t, head); why != "" {
 			return fmt.Errorf("%w: %s", ErrUnpublished, why)
 		}
-	case err != nil && t.PRState == "merged":
+	case err != nil && t.PRState != "": // any stored verdict, not only merged: unknown fails closed
 		return fmt.Errorf("%w: the pull request can't be read to check what was merged (%v)", ErrUnpublished, err)
 	default:
 		if _, err := run(ctx, t.Repo, "gh", "pr", "merge", t.PR, "--squash"); err != nil {

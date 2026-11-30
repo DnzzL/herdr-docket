@@ -137,6 +137,9 @@ type Task struct {
 	Updated   string    `json:"updated"`
 }
 
+// PRStates are the values PRState can hold besides "" (open or unknown).
+var PRStates = []string{"merged", "newer", "closed"}
+
 // NeedsYou says why the person must act on the task, or "" when nothing waits
 // on them. An agent waiting for a reply is herdr's to know, not docket's.
 // A pull request merged or closed behind a live task's back is the person's

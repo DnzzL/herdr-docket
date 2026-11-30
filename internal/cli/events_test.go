@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DnzzL/herdr-docket/internal/cli"
+	dt "github.com/DnzzL/herdr-docket/internal/task"
 )
 
 // lines are the events printed, without their timestamp.
@@ -314,5 +315,58 @@ func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
 	e.wantState(id, "done")
 	if strings.Contains(e.read("hc/gh.log"), "pr merge") {
 		t.Error("merged PR: gh pr merge must not run")
+	}
+}
+
+// Whatever verdict tick stored on a task's PR, an accept that can't read the
+// PR live deletes nothing. A new PRState value must join this table.
+func TestAcceptFailsClosedForEveryStoredPRState(t *testing.T) {
+	cases := map[string]struct{ ghState, head string }{
+		"merged": {"MERGED", "tip"},
+		"newer":  {"MERGED", "old"},
+		"closed": {"CLOSED", "tip"},
+	}
+	if len(cases) != len(dt.PRStates) {
+		t.Fatalf("table has %d states, dt.PRStates %v", len(cases), dt.PRStates)
+	}
+	for _, st := range dt.PRStates {
+		c, ok := cases[st]
+		if !ok {
+			t.Fatalf("PRState %q is not in the table", st)
+		}
+		t.Run(st, func(t *testing.T) {
+			e := newEnv(t)
+			e.config("pr = true\n")
+			e.gitRepo()
+			origin := filepath.Join(e.dir, "origin.git")
+			e.git(e.dir, "init", "-q", "--bare", origin)
+			e.git(e.repo, "remote", "add", "origin", origin)
+			e.git(e.repo, "push", "-q", "origin", "main")
+			id := e.add("x", "--start", "auto", "--review", "off")
+			tk := e.show(id)
+			e.commit(tk.Worktree, "f.txt", "v1")
+			e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+			e.commit(tk.Worktree, "later.txt", "v2")
+			head := e.git(tk.Worktree, "rev-parse", "HEAD")
+			if c.head == "old" {
+				head = e.git(tk.Worktree, "rev-parse", "HEAD~1")
+			}
+			os.WriteFile(filepath.Join(e.hc, "pr-state"), []byte(c.ghState+"\n"), 0o644)
+			os.WriteFile(filepath.Join(e.hc, "pr-head"), []byte(head), 0o644)
+			e.ok(nil, "tick")
+			if got := e.show(id).PRState; got != st {
+				t.Fatalf("stored %q, want %q", got, st)
+			}
+			os.Remove(filepath.Join(e.hc, "pr-state")) // the live read fails
+			if _, _, code := e.run(nil, "accept", id); code == 0 {
+				t.Fatal("accept with gh failing: exit 0")
+			}
+			if _, err := os.Stat(filepath.Join(tk.Worktree, "later.txt")); err != nil {
+				t.Fatalf("commit lost: %v", err)
+			}
+			if e.git(e.repo, "branch", "--list", tk.Branch) == "" {
+				t.Fatal("branch deleted")
+			}
+		})
 	}
 }
