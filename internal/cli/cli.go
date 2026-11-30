@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/DnzzL/herdr-docket/internal/act"
@@ -46,7 +47,7 @@ const usage = `docket - tasks worked by coding agents in herdr
                 [--review on|off] [--repo DIR]
   start <id> [--next]
   ls [--repo DIR | --all] [--state S] [--json]
-  show <id> [--json]
+  show <id> [--all] [--json]                           findings: open ones, or --all
   accept <id> | reject <id> "<feedback>" | cancel <id>
   tick
   captain [--repo DIR]
@@ -60,6 +61,7 @@ const usage = `docket - tasks worked by coding agents in herdr
   agents ($DOCKET_TASK, $DOCKET_ROLE):
   status "<msg>" | ready --proof FILE.md            (worker)
   finding blocker|major|minor "<text>" | verdict pass|fail   (reviewer)
+  resolve F<n> open|fixed|wontfix "<evidence>"                (reviewer: earlier rounds' findings)
 `
 
 // Run runs one docket command and returns its exit code.
@@ -176,6 +178,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.ready(ctx, rest)
 	case "finding":
 		return c.finding(ctx, rest)
+	case "resolve":
+		return c.resolve(ctx, rest)
 	case "verdict":
 		return c.verdict(ctx, rest)
 	case "accept":
@@ -603,6 +607,30 @@ func (c *cmd) finding(ctx context.Context, args []string) error {
 	return err
 }
 
+func (c *cmd) resolve(ctx context.Context, args []string) error {
+	pos, err := parse(flag.NewFlagSet("resolve", flag.ContinueOnError), args, 3, `F<n> open|fixed|wontfix "<evidence>"`)
+	if err != nil {
+		return err
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(strings.ToUpper(pos[0]), "F"))
+	if err != nil || n < 1 {
+		return usagef("resolve: finding is F<n>, not %q", pos[0])
+	}
+	st := task.FindingState(pos[1])
+	if !st.Valid() {
+		return usagef("resolve: state is open, fixed or wontfix, not %q", pos[1])
+	}
+	if strings.TrimSpace(pos[2]) == "" {
+		return usagef("resolve: the evidence is required")
+	}
+	id, err := c.agent("reviewer")
+	if err != nil {
+		return err
+	}
+	_, err = c.mutate(ctx, id, func(t task.Task) (task.Task, error) { return t.Resolve(n, st, pos[2]) })
+	return err
+}
+
 func (c *cmd) verdict(ctx context.Context, args []string) error {
 	pos, err := parse(flag.NewFlagSet("verdict", flag.ContinueOnError), args, 1, "pass|fail")
 	if err != nil {
@@ -763,6 +791,7 @@ func viewOf(t task.Task) view {
 func (c *cmd) show(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
+	all := fs.Bool("all", false, "")
 	pos, err := parse(fs, args, 1, "<id>")
 	if err != nil {
 		return err
@@ -783,8 +812,19 @@ func (c *cmd) show(ctx context.Context, args []string) error {
 			fmt.Fprintf(c.out, "%s: %s\n", kv[0], kv[1])
 		}
 	}
+	hidden := 0
 	for _, f := range t.Findings {
-		fmt.Fprintf(c.out, "finding r%d %s: %s\n", f.Round, f.Level, f.Text)
+		if f.State != task.FindingOpen && !*all {
+			hidden++
+			continue
+		}
+		fmt.Fprintf(c.out, "finding F%d r%d %s %s: %s\n", f.ID, f.Round, f.State, f.Level, f.Text)
+		if f.Evidence != "" {
+			fmt.Fprintf(c.out, "  evidence: %s\n", f.Evidence)
+		}
+	}
+	if hidden > 0 {
+		fmt.Fprintf(c.out, "(%d fixed or wontfix findings hidden: --all)\n", hidden)
 	}
 	for _, f := range t.Feedback {
 		fmt.Fprintf(c.out, "feedback: %s\n", f)

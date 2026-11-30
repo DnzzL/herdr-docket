@@ -82,11 +82,15 @@ for them):
 docket status "writing the tests"            # worker: shown in the panel
 docket ready --proof .docket/proof.md        # worker: done, with its proof
 docket finding major "cache never expires"   # reviewer: blocker | major | minor
+docket resolve F1 fixed "cache.go:12 sets a TTL"  # reviewer: an earlier round's finding
 docket verdict fail                          # reviewer: ends the review
 ```
 
-A failing review sends the task back to its worker only when that round found
-a `must_fix` level and a fix round is left. Otherwise the task goes to you with
+Each finding has an id (`F1`) and a state: open, fixed or wontfix. A later
+round's reviewer is given the open findings and must mark each with `resolve`
+and its evidence before `verdict` is accepted. `docket show` lists the open
+findings; `--all` lists every one. A failing review sends the task back to its worker only when that round found
+an open `must_fix` finding and a fix round is left. Otherwise the task goes to you with
 its findings. Exit codes: `2` means the command doesn't apply to the task's
 state, `64` means bad usage.
 

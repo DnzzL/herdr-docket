@@ -239,8 +239,7 @@ func (a Act) Tell(ctx context.Context, t task.Task, note string) (task.Task, err
 			return t, err
 		}
 		if alive {
-			_, err := run(ctx, "", "hc", "send", t.Terminal, note)
-			return t, err
+			return t, a.Send(ctx, t.Terminal, note)
 		}
 	}
 	return a.StartWorker(ctx, t, note)
@@ -539,17 +538,38 @@ func (a Act) reviewerBrief(t task.Task) string {
 	}
 	fmt.Fprintf(&b, `The worker's proof: %[2]s
 
+%[4]s
 Report what the change broke, left undone or added beyond the task, each with its proof, one command per finding:
   %[1]s finding blocker|major|minor "<what, where, why>"
 blocker: breaks or loses people's work, or unsafe. major: someone would hit it, or a claim in the proof is false. minor: rarely hit, or style.
 If .docket/shape.md sits next to the proof, check it matches the diff: a shape that misstates the change is major.
 The worker must fix: %[3]s.
 Then end the review with: %[1]s verdict pass|fail
-`, a.Docket, t.Proof, strings.Join(a.Cfg.Review.MustFix, ", "))
+`, a.Docket, t.Proof, strings.Join(a.Cfg.Review.MustFix, ", "), earlier(t, a.Docket))
 	if s := strings.TrimSpace(a.Cfg.Review.Rules); s != "" {
 		fmt.Fprintf(&b, "Also check: %s\n", s)
 	}
 	return b.String()
+}
+
+// earlier lists the findings still open from earlier rounds, which this
+// reviewer must mark one by one before its verdict.
+func earlier(t task.Task, cli string) string {
+	var b strings.Builder
+	for _, f := range t.OpenFindings() {
+		if f.Round < t.Round {
+			fmt.Fprintf(&b, "- F%d r%d [%s] %s\n", f.ID, f.Round, f.Level, f.Text)
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return fmt.Sprintf(`
+Findings still open from earlier rounds:
+%sFor each, check the current diff, then mark it, with the evidence (file:line, command output):
+  %s resolve F<n> fixed|open|wontfix "<evidence>"
+The verdict is refused until each one is marked.
+`, b.String(), cli)
 }
 
 // RestartNote is what a worker still running is told when its task restarts.
@@ -561,10 +581,8 @@ func RestartNote(t task.Task, cli string) string {
 func FixNote(t task.Task, cli string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Review round %d found:\n", t.Round)
-	for _, f := range t.Findings {
-		if f.Round == t.Round {
-			fmt.Fprintf(&b, "- [%s] %s\n", f.Level, f.Text)
-		}
+	for _, f := range t.OpenFindings() {
+		fmt.Fprintf(&b, "- F%d [%s] %s\n", f.ID, f.Level, f.Text)
 	}
 	fmt.Fprintf(&b, "Fix every finding at %s, commit, update .docket/proof.md, then run %s ready --proof .docket/proof.md again. A finding you judge wrong: say why in the proof.", levels(t.MustFix), cli)
 	return b.String()

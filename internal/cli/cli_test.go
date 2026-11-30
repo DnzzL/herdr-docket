@@ -125,7 +125,11 @@ func (e *env) add(args ...string) string {
 	return strings.TrimSpace(e.ok(nil, append([]string{"add", "--repo", e.repo}, args...)...))
 }
 
-type finding struct{ Level, Text string }
+type finding struct {
+	ID                 int
+	Level, Text, State string
+	Evidence           string
+}
 
 type task struct {
 	ID       string    `json:"id"`
@@ -202,6 +206,7 @@ func TestReviewFailFixPassAccept(t *testing.T) {
 	if tk := e.show(id); tk.State != "review" || tk.Round != 2 {
 		t.Fatalf("second review: %+v", tk)
 	}
+	e.ok(reviewer(id), "resolve", "F1", "fixed", "cache.go:12 sets a TTL")
 	e.ok(reviewer(id), "verdict", "pass")
 	tk := e.show(id)
 	if tk.State != "ready" || tk.NeedsYou == nil || *tk.NeedsYou != "accept" {
@@ -215,8 +220,11 @@ func TestReviewFailFixPassAccept(t *testing.T) {
 func TestReviewRoundsExhaustedGoesReadyWithFindings(t *testing.T) {
 	e := newEnv(t)
 	id := e.add("x", "--start", "auto")
-	for range 2 { // default: one fix round, so the second blocking review stops
+	for i := range 2 { // default: one fix round, so the second blocking review stops
 		e.ok(worker(id), "ready", "--proof", e.proof())
+		if i == 1 {
+			e.ok(reviewer(id), "resolve", "F1", "open", "login.go:9 still breaks")
+		}
 		e.ok(reviewer(id), "finding", "blocker", "breaks login")
 		e.ok(reviewer(id), "verdict", "fail")
 	}
@@ -343,5 +351,49 @@ func TestConcurrentFindingsAreAllKept(t *testing.T) {
 	wg.Wait()
 	if got := len(e.show(id).Findings); got != n {
 		t.Fatalf("%d findings kept, want %d", got, n)
+	}
+}
+
+// A finding keeps its id and gets a state; each round marks the earlier open
+// ones, and show lists only what is still open.
+func TestFindingLifecycle(t *testing.T) {
+	e := newEnv(t)
+	e.config("[review]\nrounds = 2\n")
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "finding", "major", "cache never expires")
+	e.ok(reviewer(id), "finding", "blocker", "data loss on reset")
+	e.ok(reviewer(id), "verdict", "fail")
+
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	// the verdict waits until every earlier open finding is marked
+	if _, errs, code := e.run(reviewer(id), "verdict", "pass"); code == 0 || !strings.Contains(errs, "F1, F2") {
+		t.Fatalf("verdict with unmarked findings: exit %d, %q", code, errs)
+	}
+	if _, _, code := e.run(reviewer(id), "resolve", "F3", "fixed", "x"); code == 0 {
+		t.Fatal("resolving an unknown finding must fail")
+	}
+	e.ok(reviewer(id), "resolve", "F1", "fixed", "cache.go:12 sets a TTL")
+	e.ok(reviewer(id), "resolve", "F2", "open", "reset.go:30 still drops rows")
+	e.ok(reviewer(id), "finding", "minor", "naming")
+	if _, _, code := e.run(reviewer(id), "resolve", "F3", "fixed", "x"); code == 0 {
+		t.Fatal("a finding of this round is not resolved in the same round")
+	}
+
+	out := e.ok(nil, "show", id)
+	if strings.Contains(out, "cache never expires") || !strings.Contains(out, "F2 r1 open blocker: data loss on reset") ||
+		!strings.Contains(out, "F3 r2 open minor: naming") || !strings.Contains(out, "1 fixed or wontfix findings hidden") {
+		t.Fatalf("show must list only open findings:\n%s", out)
+	}
+	all := e.ok(nil, "show", id, "--all")
+	if !strings.Contains(all, "F1 r1 fixed major: cache never expires") || !strings.Contains(all, "evidence: cache.go:12 sets a TTL") {
+		t.Fatalf("show --all must list everything:\n%s", all)
+	}
+
+	// F2 is still a blocker: the review sends the task back, with F2 in the note
+	e.ok(reviewer(id), "verdict", "fail")
+	e.wantState(id, "running")
+	if log := e.hcLog(); !strings.Contains(log, "- F2 [blocker] data loss on reset") || strings.Contains(log[strings.LastIndex(log, "Review round 2"):], "F1 [major]") {
+		t.Errorf("fix note must list open findings only:\n%s", log)
 	}
 }

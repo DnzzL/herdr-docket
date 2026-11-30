@@ -104,7 +104,7 @@ func TestReviewStartsReviewerAndSendsFindingsBack(t *testing.T) {
 	if !strings.Contains(log, "kill t2") {
 		t.Errorf("reviewer not ended:\n%s", log)
 	}
-	if !strings.Contains(log, "send t1 Review round 1 found:\n- [major] cache never expires") {
+	if !strings.Contains(log, "send t1 Review round 1 found:\n- F1 [major] cache never expires") {
 		t.Errorf("findings not sent to the worker:\n%s", log)
 	}
 }

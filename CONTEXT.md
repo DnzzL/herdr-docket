@@ -33,7 +33,8 @@ A read-only agent that reviews one round of a task's work with `finding`,
 then ends with `verdict`.
 
 **Finding**:
-One problem a reviewer reports, at a level: blocker, major or minor.
+One problem a reviewer reports, at a level: blocker, major or minor. It has
+an id and a state (open, fixed, wontfix); a later round marks it.
 
 **Round**:
 One review. `rounds` is how many fix rounds a review may ask for, and

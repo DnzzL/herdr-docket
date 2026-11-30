@@ -127,7 +127,7 @@ func (x *Tx) Get(id string) (task.Task, error) {
 	if err := json.Unmarshal(data, &t); err != nil {
 		return task.Task{}, fmt.Errorf("store: decode %s: %v", id, err)
 	}
-	return t, nil
+	return t.Upgrade(), nil
 }
 
 // Put saves t over the task with its id.
@@ -165,7 +165,7 @@ func (x *Tx) List(repo string) ([]task.Task, error) {
 		if err := json.Unmarshal(data, &t); err != nil {
 			return nil, fmt.Errorf("store: decode: %v", err)
 		}
-		out = append(out, t)
+		out = append(out, t.Upgrade())
 	}
 	return out, rows.Err()
 }

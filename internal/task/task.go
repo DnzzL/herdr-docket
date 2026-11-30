@@ -44,10 +44,56 @@ const (
 
 func (l Level) Valid() bool { return l == Blocker || l == Major || l == Minor }
 
+// FindingState is where a finding stands: open until a reviewer marks it.
+type FindingState string
+
+const (
+	FindingOpen    FindingState = "open"
+	FindingFixed   FindingState = "fixed"
+	FindingWontfix FindingState = "wontfix"
+)
+
+func (s FindingState) Valid() bool {
+	return s == FindingOpen || s == FindingFixed || s == FindingWontfix
+}
+
+// Finding has an id, stable for the task's life ("F3"), and a state. Checked
+// is the last round whose reviewer looked at it.
 type Finding struct {
-	Level Level  `json:"level"`
-	Text  string `json:"text"`
-	Round int    `json:"round"`
+	ID       int          `json:"id"`
+	Level    Level        `json:"level"`
+	Text     string       `json:"text"`
+	Round    int          `json:"round"`
+	State    FindingState `json:"state"`
+	Evidence string       `json:"evidence,omitempty"`
+	Checked  int          `json:"checked"`
+}
+
+// Upgrade gives findings stored before ids and states an id and the open
+// state, so every reader sees the same shape.
+func (t Task) Upgrade() Task {
+	t.Findings = slices.Clone(t.Findings)
+	for i := range t.Findings {
+		if t.Findings[i].ID == 0 {
+			t.Findings[i].ID = i + 1
+			t.Findings[i].Checked = t.Findings[i].Round
+		}
+		if t.Findings[i].State == "" {
+			t.Findings[i].State = FindingOpen
+		}
+	}
+	return t
+}
+
+// OpenFindings are the findings no review has marked fixed or wontfix.
+func (t Task) OpenFindings() []Finding {
+	var out []Finding
+	for _, f := range t.Findings {
+		if f.State == FindingOpen {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 type Task struct {
@@ -151,8 +197,30 @@ func (t Task) AddFinding(l Level, text string) (Task, error) {
 	if t.State != Review {
 		return t, refuse(t, "finding")
 	}
-	t.Findings = append(t.Findings, Finding{Level: l, Text: text, Round: t.Round})
+	t.Findings = append(slices.Clone(t.Findings), Finding{
+		ID: len(t.Findings) + 1, Level: l, Text: text, Round: t.Round, State: FindingOpen, Checked: t.Round,
+	})
 	return t, nil
+}
+
+// Resolve is the reviewer's call on a finding of an earlier round: still open,
+// fixed or wontfix, with the evidence from the current diff.
+func (t Task) Resolve(id int, st FindingState, evidence string) (Task, error) {
+	if t.State != Review {
+		return t, refuse(t, "resolve")
+	}
+	t.Findings = slices.Clone(t.Findings)
+	for i, f := range t.Findings {
+		if f.ID != id {
+			continue
+		}
+		if f.Round >= t.Round {
+			return t, fmt.Errorf("F%d is from this round: resolve only earlier findings", id)
+		}
+		t.Findings[i].State, t.Findings[i].Evidence, t.Findings[i].Checked = st, evidence, t.Round
+		return t, nil
+	}
+	return t, fmt.Errorf("%s has no finding F%d", t.ID, id)
 }
 
 // Verdict ends a review. A fail sends the task back to its worker only when
@@ -161,6 +229,15 @@ func (t Task) AddFinding(l Level, text string) (Task, error) {
 func (t Task) Verdict(pass bool) (Task, error) {
 	if t.State != Review {
 		return t, refuse(t, "verdict")
+	}
+	var unchecked []string
+	for _, f := range t.Findings {
+		if f.State == FindingOpen && f.Checked < t.Round {
+			unchecked = append(unchecked, fmt.Sprintf("F%d", f.ID))
+		}
+	}
+	if len(unchecked) > 0 {
+		return t, fmt.Errorf("verdict: mark %s fixed, wontfix or open first (resolve)", strings.Join(unchecked, ", "))
 	}
 	if !pass && t.Round <= t.Rounds && t.blocking() {
 		t.State = Running
@@ -172,7 +249,7 @@ func (t Task) Verdict(pass bool) (Task, error) {
 
 func (t Task) blocking() bool {
 	for _, f := range t.Findings {
-		if f.Round == t.Round && slices.Contains(t.MustFix, f.Level) {
+		if f.State == FindingOpen && slices.Contains(t.MustFix, f.Level) {
 			return true
 		}
 	}

@@ -652,10 +652,11 @@ export default class Docket extends View {
           }, t)));
     }
     if (task.status && !n) body.child(section("Now")).child(div().child(task.status));
-    if (task.findings?.length) {
-      body.child(section("Review findings")).children(task.findings.map((f, i) =>
+    const open = (task.findings || []).filter((f) => f.state === "open");
+    if (open.length) {
+      body.child(section("Review findings")).children(open.map((f, i) =>
         h_flex().id(`dk-f-${i}`).gap(8).py(3).items_start()
-          .child(div().flex_none().w(56).text_size(11.5).text_color(f.level === "minor" ? t.dim : t.blocked).child(`r${f.round} ${f.level}`))
+          .child(div().flex_none().w(56).text_size(11.5).text_color(f.level === "minor" ? t.dim : t.blocked).child(`F${f.id} ${f.level}`))
           .child(div().flex_1().min_w(0).child(f.text))));
     }
     if (task.feedback?.length) {
