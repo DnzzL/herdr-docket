@@ -538,12 +538,14 @@ func (a Act) reviewerBrief(t task.Task) string {
 	}
 	fmt.Fprintf(&b, `The worker's proof: %[2]s
 
+docket delivers this work: after the review it merges the branch, or pushes it and opens the pull request. The worker never pushes or opens a pull request, so an unpushed branch or a missing pull request is not a finding.
 %[4]s
 Report what the change broke, left undone or added beyond the task, each with its proof, one command per finding:
   %[1]s finding blocker|major|minor "<what, where, why>"
 blocker: breaks or loses people's work, or unsafe. major: someone would hit it, or a claim in the proof is false. minor: rarely hit, or style.
 If .docket/shape.md sits next to the proof, check it matches the diff: a shape that misstates the change is major.
 The worker must fix: %[3]s.
+Don't re-raise a finding already fixed: check each against the current diff before you report it.
 Then end the review with: %[1]s verdict pass|fail
 `, a.Docket, t.Proof, strings.Join(a.Cfg.Review.MustFix, ", "), earlier(t, a.Docket))
 	if s := strings.TrimSpace(a.Cfg.Review.Rules); s != "" {

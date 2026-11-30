@@ -397,3 +397,19 @@ func TestFindingLifecycle(t *testing.T) {
 		t.Errorf("fix note must list open findings only:\n%s", log)
 	}
 }
+
+func TestReviewerBriefCarriesDeliveryRuleAndOpenFindings(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	if log := e.hcLog(); !strings.Contains(log, "docket delivers this work") || !strings.Contains(log, "never pushes") ||
+		!strings.Contains(log, "Don't re-raise a finding already fixed") || strings.Contains(log, "still open from earlier rounds") {
+		t.Fatalf("round 1 brief:\n%s", log)
+	}
+	e.ok(reviewer(id), "finding", "major", "cache never expires")
+	e.ok(reviewer(id), "verdict", "fail")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	if log := e.hcLog(); !strings.Contains(log, "still open from earlier rounds:\n- F1 r1 [major] cache never expires") {
+		t.Fatalf("round 2 brief lacks the open finding:\n%s", log)
+	}
+}
