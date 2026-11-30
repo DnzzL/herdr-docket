@@ -42,6 +42,10 @@ get)
   if [ -e "$FAKEHC/dead-$2" ]; then echo '{"state":"finished"}'
   elif [ -e "$FAKEHC/busy-$2" ]; then echo '{"state":"live","status":{"state":"working"}}'
   else echo '{"state":"live","status":{"state":"idle"}}'; fi ;;
+kill)
+  # the real hc ends the terminal's process tree, the caller's included when
+  # docket runs inside it: selfkill makes the fake kill its parent, docket
+  [ -e "$FAKEHC/selfkill" ] && kill -9 $PPID ;;
 esac
 `
 

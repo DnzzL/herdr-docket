@@ -327,9 +327,24 @@ func (c *cmd) fill(x *store.Tx, repo string) ([]change, error) {
 
 // apply acts on each change. An action that fails fails its task; the errors
 // are returned together once every change has been acted on.
+//
+// A review's reviewer is ended last of all: the verdict runs inside its
+// terminal, so killing it kills the command that is still delivering the
+// findings, saving the task and notifying.
 func (c *cmd) apply(ctx context.Context, changes []change) error {
 	var errs []error
+	var retire []change
+	defer func() {
+		for _, ch := range retire {
+			if a, err := c.actFor(ch.new.Repo); err == nil {
+				a.Kill(ctx, ch.old.Reviewer)
+			}
+		}
+	}()
 	for _, ch := range changes {
+		if ch.old.State == task.Review && ch.new.State != task.Review {
+			retire = append(retire, ch)
+		}
 		c.emit(ctx, ch)
 		t, err := c.effect(ctx, ch)
 		more, serr := c.save(ctx, t, err)
@@ -427,14 +442,12 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 		}
 		return a.StartWorker(ctx, t, "")
 	case from == task.Review && to == task.Running:
-		a.Kill(ctx, t.Reviewer)
 		return a.Tell(ctx, t, act.FixNote(t, c.bin))
 	case from == task.Ready && to == task.Running:
 		return a.Tell(ctx, t, act.RejectNote(t, c.bin))
 	case to == task.Review:
 		return a.StartReviewer(ctx, t)
 	case to == task.Ready:
-		a.Kill(ctx, t.Reviewer)
 		if a.Cfg.Merge != "auto" {
 			c.notify(ctx, a, t, "ready to accept")
 		} else if err := c.acceptTask(ctx, t); err != nil {
@@ -443,13 +456,11 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 	case to == task.Done:
 		a.Kill(ctx, t.Terminal)
 	case to == task.Cancelled:
-		a.Kill(ctx, t.Reviewer)
 		a.Kill(ctx, t.Terminal)
 		if err := a.Discard(ctx, t); err != nil {
 			fmt.Fprintf(c.warn, "docket: %s: %v\n", t.ID, err)
 		}
 	case to == task.Failed:
-		a.Kill(ctx, t.Reviewer)
 		c.notify(ctx, a, t, "failed: "+t.Status)
 	}
 	return t, nil
@@ -1224,13 +1235,7 @@ func (c *cmd) events(ctx context.Context, args []string) error {
 	}
 	after := 0
 	if *follow { // from now on: a Monitor must not replay history
-		if err := c.st.Do(ctx, func(x *store.Tx) error {
-			all, err := x.Events(dir, 0)
-			if len(all) > 0 {
-				after = all[len(all)-1].ID
-			}
-			return err
-		}); err != nil {
+		if err := c.st.Do(ctx, func(x *store.Tx) (err error) { after, err = x.LastEvent(dir); return err }); err != nil {
 			return err
 		}
 	}

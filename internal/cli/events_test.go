@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -160,5 +161,51 @@ func TestAFixReachesAnIdleWorkerWithNoHumanStep(t *testing.T) {
 	}
 	if tk := e.show(id); tk.State != "running" || tk.Status != "fixing review round 1" {
 		t.Fatalf("got %+v", tk)
+	}
+}
+
+// The verdict command runs inside the reviewer's terminal, and hc kill ends
+// the caller too: everything must be delivered and saved before it.
+func TestVerdictSurvivesItsReviewerBeingKilled(t *testing.T) {
+	e := newEnv(t)
+	bin := filepath.Join(t.TempDir(), "docket")
+	if out, err := exec.Command("go", "build", "-o", bin, "github.com/DnzzL/herdr-docket/cmd/docket").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	verdict := func(id string, args ...string) error {
+		cmd := exec.Command(bin, append([]string{"verdict"}, args...)...)
+		cmd.Env = append(os.Environ(), "DOCKET_DB="+e.db, "DOCKET_CONFIG="+e.cfg, "DOCKET_TASK="+id, "DOCKET_ROLE=reviewer")
+		return cmd.Run()
+	}
+
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "finding", "major", "cache never expires")
+	if err := writeFile(e.hc, "selfkill"); err != nil {
+		t.Fatal(err)
+	}
+	if verdict(id, "fail") == nil {
+		t.Fatal("the fake hc kill should have ended docket")
+	}
+	log := e.hcLog()
+	send, kill := strings.Index(log, "send t1 Review round 1 found:\n- [major] cache never expires"), strings.Index(log, "kill t2")
+	if send < 0 || kill < 0 || send > kill {
+		t.Fatalf("the findings must reach the worker before the reviewer is killed:\n%s", log)
+	}
+	if tk := e.show(id); tk.State != "running" || tk.Status != "fixing review round 1" {
+		t.Fatalf("got %+v", tk)
+	}
+	if got := e.events(); !strings.Contains(got[len(got)-1], "review→running r1 1 must-fix") {
+		t.Fatalf("events: %v", got)
+	}
+
+	// a pass: the person is notified and the state saved before the kill
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	if verdict(id, "pass") == nil {
+		t.Fatal("the fake hc kill should have ended docket")
+	}
+	e.wantState(id, "ready")
+	if !strings.Contains(e.read("notified"), "FP-1 ready to accept") {
+		t.Errorf("not notified: %q", e.read("notified"))
 	}
 }
