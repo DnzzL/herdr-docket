@@ -45,7 +45,7 @@ func usagef(format string, a ...any) error {
 const usage = `docket - tasks worked by coding agents in herdr
 
   add "<title>" [--prompt P] [--start manual|next|auto] [--agent A] [--model M] [--effort E]
-                [--review on|off] [--after ID[,ID]] [--repo DIR]
+                [--review on|off] [--after ID[,ID]] [--base BRANCH] [--repo DIR]
   start <id> [--next]
   ls [--repo DIR | --all] [--state S] [--json]
   show <id> [--all] [--json]                           findings: open ones, or --all
@@ -513,6 +513,7 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 	review := fs.String("review", "", "")
 	repo := fs.String("repo", "", "")
 	after := fs.String("after", "", "")
+	base := fs.String("base", "", "")
 	pos, err := parse(fs, args, 1, `"<title>"`)
 	if err != nil {
 		return err
@@ -545,8 +546,11 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 			return usagef("add: --agent %s: %v", *agent, err)
 		}
 	}
+	if *base != "" && !(act.Act{}).HasBranch(ctx, dir, *base) {
+		return usagef("add: --base %s is not a branch of %s", *base, dir)
+	}
 	t := task.Task{
-		Repo: dir, Title: title, Prompt: *prompt,
+		Base: *base, Repo: dir, Title: title, Prompt: *prompt,
 		State: task.Todo, Start: s, Agent: *agent, Model: *model, Effort: *effort,
 		Review: cfg.Review.On, Rounds: cfg.Review.Rounds,
 	}

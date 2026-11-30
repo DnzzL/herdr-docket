@@ -76,6 +76,12 @@ func isGit(ctx context.Context, dir string) bool {
 	return err == nil
 }
 
+// HasBranch reports whether repo has a local branch of that name.
+func (a Act) HasBranch(ctx context.Context, repo, name string) bool {
+	_, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+name)
+	return err == nil
+}
+
 // Prepare gives t its worktree, branch and base the first time it runs.
 // Outside git, the task works in the repo folder itself.
 func (a Act) Prepare(ctx context.Context, t task.Task) (task.Task, error) {
@@ -88,9 +94,12 @@ func (a Act) Prepare(ctx context.Context, t task.Task) (task.Task, error) {
 		t.Worktree = t.Repo
 		return t, nil
 	}
-	base, err := git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return t, err
+	base := t.Base // asked for at add: a feature branch
+	if base == "" {
+		var err error
+		if base, err = git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD"); err != nil {
+			return t, err
+		}
 	}
 	t.Base = base
 	t.Branch = strings.Trim(strings.ToLower(t.ID)+"-"+task.Slug(t.Title), "-")
@@ -739,6 +748,11 @@ workers do, one per task, each in its own git worktree, started and reviewed by 
   --start next puts it first, no --start keeps it as an idea the person starts later.
   --agent pi|claude|codex --model <m> only when the task calls for one.
   Write titles and prompts in English, whatever language the person uses.
+- Stack tasks that belong together. When 2+ tasks touch the same code, or the person imposes an order, propose it
+  before adding: the order (--after <id>, so each starts once the one before is accepted) and, for a set of tasks
+  that ship as one feature, a shared feature branch (git branch <feature> from the default branch, then
+  %[1]s add ... --base <feature>). Workers branch from it and accept merges into it, not into the default branch.
+  Say the proposal in one line and let the person decide; independent tasks stay unstacked.
 - See the queue: %[1]s ls, one task: %[1]s show <id>. A task that needs the person shows "needs you".
 - A worker that asks a question waits in its own terminal: tell the person, or answer it with
   hc send <its terminal> "<answer>" when it is yours to answer.

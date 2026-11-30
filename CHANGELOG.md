@@ -4,6 +4,9 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
+- `docket add --base BRANCH`: the task starts from, rebases on and is accepted
+  into that branch. The captain proposes `--after` and a shared feature branch
+  when tasks touch the same code or have an order.
 - One captain per space: a second space on the same repo gets its own captain
   instead of the first space's. An existing captain goes to the first space
   that opens one.

@@ -596,3 +596,31 @@ func TestEachReadyRecordsTheBranchHead(t *testing.T) {
 		t.Fatalf("heads %v, want [%s %s]", got, first, second)
 	}
 }
+
+func TestAddBaseWorksOnAFeatureBranchAndAcceptMergesIntoIt(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.git(e.repo, "branch", "feat/portal")
+	id := e.add("x", "--start", "auto", "--review", "off", "--base", "feat/portal")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.commit(e.repo, "other.txt", "main moved") // main moving is no concern of the task
+	e.ok(nil, "accept", id)
+	e.wantState(id, "done")
+	if got := e.git(e.repo, "show", "feat/portal:feature.txt"); got != "done" {
+		t.Errorf("feat/portal lacks the work: %q", got)
+	}
+	if out := e.git(e.repo, "ls-tree", "--name-only", "main"); strings.Contains(out, "feature.txt") {
+		t.Errorf("main got the work: %q", out)
+	}
+}
+
+func TestAddBaseMustBeAnExistingBranch(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	_, errs, code := e.run(nil, "add", "--repo", e.repo, "x", "--base", "nope")
+	if code == 0 || !strings.Contains(errs, "--base nope") {
+		t.Errorf("code %d, stderr %q", code, errs)
+	}
+}

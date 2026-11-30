@@ -63,6 +63,7 @@ question.
 ```bash
 docket add "Cache the portal lists" --prompt "5 min TTL, with a test" --start auto
 docket add "Use it in the portal" --start auto --after FP-12,FP-13   # starts once both are done
+docket add "Portal API" --base feat/portal   # branch from, rebase on and accept into feat/portal (must exist)
 docket ls                       # this repo's tasks, under a "repo DIR" line (--all: every repo)
                                 # outside git, with no tasks there: "no repo here: use --repo DIR or --all"
                                 # "[needs you: accept|failed|idle]" ends a line that waits on you
@@ -80,6 +81,12 @@ dependency is cancelled or sent back, the task keeps waiting, and `cancel` and
 `reject` name the tasks left waiting. To leave a wait on a cancelled task,
 cancel the waiting one and add it again without `--after`. A cancelled task
 can't be a new dependency. Dependencies are tasks of the same repo.
+
+`--base BRANCH` makes a task start from a local branch other than the one
+checked out, and `accept` (and its rebase) merge into it. Use it with `--after`
+to stack tasks on a shared feature branch; merging that branch is up to you.
+The captain proposes both up front when 2+ tasks touch the same code or an
+order is imposed, and asks you before it stacks.
 
 Or ask the captain. The panel's Captain button opens it as the space's first
 tab, named Captain, and starts it if none runs in that space; each space on a
