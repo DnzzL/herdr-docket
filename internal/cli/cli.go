@@ -508,6 +508,9 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 			if d.Repo != dir {
 				return usagef("add: --after %s is a task of another repo", id)
 			}
+			if d.State == task.Cancelled {
+				return usagef("add: --after %s is cancelled and would never finish", id)
+			}
 			t.After = append(t.After, id)
 		}
 		if t, err = x.Add(task.Prefix(filepath.Base(dir)), t); err != nil {
@@ -630,25 +633,40 @@ func (c *cmd) sayWaiting(ctx context.Context, id string) error {
 	}
 	for _, t := range all {
 		if (t.State == task.Todo || t.State == task.Queued) && slices.Contains(t.After, id) {
-			fmt.Fprintf(c.out, "%s still %s\n", t.ID, waitText(t.WaitingOn(all), all))
+			text, cancelled := waitTextCancelled(t.WaitingOn(all), all)
+			if cancelled {
+				text += cancelledWayOut
+			}
+			fmt.Fprintf(c.out, "%s still %s\n", t.ID, text)
 		}
 	}
 	return nil
 }
 
+// cancelledWayOut tells how to leave a wait on a cancelled dependency.
+const cancelledWayOut = "; it never starts: cancel it and add it again without --after"
+
 // waitText reads "waiting on FP-5", naming the state of a dependency that
 // will not finish by itself.
 func waitText(ids []string, all []task.Task) string {
+	text, _ := waitTextCancelled(ids, all)
+	return text
+}
+
+// waitTextCancelled is waitText, plus whether a dependency is cancelled.
+func waitTextCancelled(ids []string, all []task.Task) (string, bool) {
+	cancelled := false
 	parts := make([]string, len(ids))
 	for i, id := range ids {
 		parts[i] = id
 		for _, d := range all {
 			if d.ID == id && (d.State == task.Cancelled || d.State == task.Failed) {
 				parts[i] += " (" + string(d.State) + ")"
+				cancelled = cancelled || d.State == task.Cancelled
 			}
 		}
 	}
-	return "waiting on " + strings.Join(parts, ", ")
+	return "waiting on " + strings.Join(parts, ", "), cancelled
 }
 
 // agent returns the task id of the calling agent, checking it holds role.
@@ -693,8 +711,12 @@ func (c *cmd) ready(ctx context.Context, args []string) error {
 	if _, err := os.Stat(p); err != nil {
 		return fmt.Errorf("ready: proof %s: %v", *proof, err)
 	}
-	t, err := c.mutate(ctx, id, func(t task.Task) (task.Task, error) { return t.Finish(p) })
+	_, err = c.mutate(ctx, id, func(t task.Task) (task.Task, error) { return t.Finish(p) })
 	if err != nil {
+		return err
+	}
+	var t task.Task // read back: an auto-merge may have moved it on
+	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { t, err = x.Get(id); return err }); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, "%s registered: %s, round %d\n", t.ID, t.State, t.Round)
@@ -943,7 +965,11 @@ func (c *cmd) show(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "needs you: %s\n", n)
 	}
 	if w := t.WaitingOn(all); len(w) > 0 {
-		fmt.Fprintln(c.out, waitText(w, all))
+		text, cancelled := waitTextCancelled(w, all)
+		if cancelled {
+			text += cancelledWayOut
+		}
+		fmt.Fprintln(c.out, text)
 	}
 	for _, kv := range [][2]string{{"status", t.Status}, {"proof", t.Proof}, {"prompt", t.Prompt}} {
 		if kv[1] != "" {
@@ -979,20 +1005,14 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 	if _, err := parse(fs, args, 0, "no positional arguments"); err != nil {
 		return err
 	}
-	dir := ""
+	dir, hint := "", false // hint: not in git, so tasks only count if some live here
 	if !*all {
 		var err error
 		if dir, err = repoDir(*repo); err != nil {
 			return err
 		}
-		if *repo == "" && !*asJSON && !act.InGit(ctx, dir) {
-			fmt.Fprintln(c.out, "no repo here: use --repo DIR or --all")
-			return nil
-		}
+		hint = *repo == "" && !*asJSON && !act.InGit(ctx, dir)
 		dir = act.RepoRoot(ctx, dir)
-		if !*asJSON {
-			fmt.Fprintf(c.out, "repo %s\n", dir)
-		}
 	}
 	var tasks []task.Task
 	err := c.st.Do(ctx, func(x *store.Tx) error {
@@ -1011,6 +1031,13 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 	}
 	if *asJSON {
 		return json.NewEncoder(c.out).Encode(views)
+	}
+	if hint && len(tasks) == 0 {
+		fmt.Fprintln(c.out, "no repo here: use --repo DIR or --all")
+		return nil
+	}
+	if !*all {
+		fmt.Fprintf(c.out, "repo %s\n", dir)
 	}
 	for _, v := range views {
 		fmt.Fprintf(c.out, "%-8s %-9s %s", v.ID, v.State, v.Title)

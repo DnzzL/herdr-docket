@@ -493,6 +493,13 @@ func TestLsNamesTheRepoAndHintsOutsideOne(t *testing.T) {
 	if out := e.ok(nil, "ls"); out != want {
 		t.Fatalf("ls outside a repo: %q, want %q", out, want)
 	}
+	// a plain folder that holds tasks is a repo too: list them, no hint
+	plain := t.TempDir()
+	t.Chdir(plain)
+	pid := strings.TrimSpace(e.ok(nil, "add", "plain task"))
+	if out := e.ok(nil, "ls"); strings.Contains(out, "no repo here") || !strings.Contains(out, pid) || !strings.HasPrefix(out, "repo ") {
+		t.Fatalf("ls in a plain folder with tasks: %q", out)
+	}
 	if out := e.ok(nil, "ls", "--all"); !strings.Contains(out, id) || strings.Contains(out, "no repo here") {
 		t.Fatalf("ls --all: %q", out)
 	}
@@ -592,4 +599,32 @@ func TestCancelOrRejectOfADependencyKeepsTheTaskWaiting(t *testing.T) {
 		t.Fatalf("reject printed %q", out)
 	}
 	e.wantState(d, "queued")
+}
+
+func TestAfterRefusesACancelledDependencyAndShowsHowOutWhenCancelledLater(t *testing.T) {
+	e := newEnv(t)
+	a := e.add("first")
+	e.ok(nil, "cancel", a)
+	if _, errs, code := e.run(nil, "add", "--repo", e.repo, "x", "--after", a); code == 0 || !strings.Contains(errs, a+" is cancelled") {
+		t.Fatalf("--after a cancelled task: exit %d, %q", code, errs)
+	}
+
+	b := e.add("second", "--start", "auto", "--review", "off")
+	c := e.add("third", "--start", "auto", "--after", b)
+	e.ok(nil, "cancel", b)
+	if out := e.ok(nil, "show", c); !strings.Contains(out, "waiting on "+b+" (cancelled)") || !strings.Contains(out, "add it again without --after") {
+		t.Fatalf("show: %q", out)
+	}
+}
+
+func TestReadyReportsTheStateAfterAnAutoMerge(t *testing.T) {
+	e := newEnv(t)
+	e.config(`merge = "auto"`)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	if out := e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree)); out != id+" registered: done, round 0\n" {
+		t.Fatalf("ready printed %q, want done (auto-merged)", out)
+	}
 }
