@@ -377,18 +377,18 @@ func (a Act) BaseHead(ctx context.Context, t task.Task) string {
 	return head
 }
 
-// Unpublished says why a running task's worktree can't be dropped: commits
-// past the last ready (the pull request's head) or uncommitted changes. "" when
-// everything it holds was published.
-func (a Act) Unpublished(ctx context.Context, t task.Task) string {
+// Unpublished says why a task whose pull request was merged can't have its
+// worktree dropped: commits past the merged head, or uncommitted changes. ""
+// when everything it holds went in with the pull request.
+func (a Act) Unpublished(ctx context.Context, t task.Task, mergedHead string) string {
 	if t.Worktree == "" {
 		return ""
 	}
 	if st, err := git(ctx, t.Worktree, "status", "--porcelain"); err != nil || st != "" {
 		return "its worktree has uncommitted changes (or can't be read)"
 	}
-	if n := len(t.Heads); n > 0 && a.Head(ctx, t) != t.Heads[n-1] {
-		return "its branch has commits after the merged pull request"
+	if mergedHead == "" || a.Head(ctx, t) != mergedHead {
+		return "its branch has commits after the merged pull request (or the merged head is unknown)"
 	}
 	return ""
 }
@@ -408,14 +408,19 @@ func (a Act) Discard(ctx context.Context, t task.Task) error {
 	return nil
 }
 
-// PRState reads the task's pull request on GitHub: "open", "merged" or
-// "closed". An error means unknown (no gh, no access, another forge).
-func (a Act) PRState(ctx context.Context, t task.Task) (string, error) {
-	out, err := run(ctx, t.Repo, "gh", "pr", "view", t.PR, "--json", "state", "--jq", ".state")
+// PRState reads the task's pull request on GitHub: its state ("open",
+// "merged" or "closed") and its head commit. An error means unknown (no gh, no
+// access, another forge).
+func (a Act) PRState(ctx context.Context, t task.Task) (state, head string, err error) {
+	out, err := run(ctx, t.Repo, "gh", "pr", "view", t.PR, "--json", "state,headRefOid")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return strings.ToLower(strings.TrimSpace(out)), nil
+	var r struct{ State, HeadRefOid string }
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		return "", "", fmt.Errorf("gh pr view: %v", err)
+	}
+	return strings.ToLower(r.State), r.HeadRefOid, nil
 }
 
 // Publish pushes the task's branch and opens its pull request the first time.

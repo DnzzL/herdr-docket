@@ -262,12 +262,27 @@ func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
 
 	// merged elsewhere, but the worker committed after: accept refuses, deletes nothing
 	os.WriteFile(filepath.Join(e.hc, "pr-state"), []byte("MERGED\n"), 0o644)
+	os.WriteFile(filepath.Join(e.hc, "pr-head"), []byte(e.git(tk.Worktree, "rev-parse", "HEAD")), 0o644)
 	e.ok(nil, "tick")
 	e.commit(tk.Worktree, "later.txt", "v2")
 	if _, _, code := e.run(nil, "accept", id); code == 0 {
 		t.Fatal("accept with unpublished commits: exit 0")
 	}
 	e.wantState(id, "running")
+	if _, err := os.Stat(filepath.Join(tk.Worktree, "later.txt")); err != nil {
+		t.Fatalf("commit lost: %v", err)
+	}
+	if e.git(e.repo, "branch", "--list", tk.Branch) == "" {
+		t.Fatal("branch deleted")
+	}
+
+	// the same commit, published by a ready on the merged PR's branch: still refused
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.ok(nil, "tick")
+	if _, _, code := e.run(nil, "accept", id); code == 0 {
+		t.Fatal("accept of a ready task past the merged head: exit 0")
+	}
+	e.wantState(id, "ready")
 	if _, err := os.Stat(filepath.Join(tk.Worktree, "later.txt")); err != nil {
 		t.Fatalf("commit lost: %v", err)
 	}
