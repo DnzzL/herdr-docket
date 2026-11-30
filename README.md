@@ -104,6 +104,20 @@ an open `must_fix` finding and a fix round is left. Otherwise the task goes to y
 its findings. Exit codes: `2` means the command doesn't apply to the task's
 state, `64` means bad usage.
 
+## Events
+
+Every state change is one line in the repo's event stream, which the captain
+can tail with a Monitor:
+
+```bash
+docket events [--repo DIR]             # every transition so far
+docket events [--repo DIR] --follow    # only the ones to come, until stopped
+# 2026-11-30T10:02:11Z FP-3 review→running r1 2 must-fix findings sent to the worker
+```
+
+A line is: time, task, `from→to`, review round, reason. `to` is a state, or
+`idle` when a running task's worker has stopped (see below).
+
 ## Keep it moving: `tick`
 
 `docket tick` runs every minute in docket's own terminal, `docket`. docket

@@ -1,0 +1,112 @@
+package cli_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DnzzL/herdr-docket/internal/cli"
+)
+
+// lines are the events printed, without their timestamp.
+func (e *env) events(args ...string) []string {
+	e.t.Helper()
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(e.ok(nil, append([]string{"events", "--repo", e.repo}, args...)...)), "\n") {
+		if _, rest, ok := strings.Cut(l, " "); ok {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
+func TestEveryTransitionIsAnEvent(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "finding", "major", "cache never expires")
+	e.ok(reviewer(id), "verdict", "fail")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "verdict", "pass")
+	e.ok(nil, "reject", id, "also the empty list")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "finding", "minor", "naming")
+	e.ok(reviewer(id), "verdict", "fail")
+	e.ok(nil, "accept", id)
+	id2 := e.add("y", "--start", "auto")
+	e.ok(nil, "cancel", id2)
+
+	want := []string{
+		"FP-1 queued→running r0 worker started",
+		"FP-1 running→review r1 worker ready, review started",
+		"FP-1 review→running r1 1 must-fix findings sent to the worker",
+		"FP-1 running→review r2 worker ready, review started",
+		"FP-1 review→ready r2 review passed",
+		"FP-1 ready→running r2 sent back: also the empty list",
+		"FP-1 running→review r3 worker ready, review started",
+		"FP-1 review→ready r3 review ended with 1 findings left to you",
+		"FP-1 ready→done r3 accepted",
+		"FP-2 queued→running r0 worker started",
+		"FP-2 running→cancelled r0 cancelled",
+	}
+	got := e.events()
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestAFailedWorkerIsAnEventWithItsReason(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(nil, "tick") // alive: nothing
+	if err := writeFile(e.hc, "dead-t1"); err != nil {
+		t.Fatal(err)
+	}
+	e.ok(nil, "tick")
+	e.wantState(id, "failed")
+	got := e.events()
+	if last := got[len(got)-1]; last != "FP-1 running→failed r0 the worker ended before finishing" {
+		t.Fatalf("last event %q", last)
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+func TestFollowPrintsOnlyTheTransitionsToCome(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	ctx, stop := context.WithCancel(t.Context())
+	out := &syncBuf{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		getenv := func(k string) string {
+			return map[string]string{"DOCKET_DB": e.db, "DOCKET_CONFIG": e.cfg, "DOCKET_BIN": "/opt/docket"}[k]
+		}
+		cli.Run(ctx, []string{"events", "--repo", e.repo, "--follow"}, getenv, out, out)
+	}()
+	time.Sleep(300 * time.Millisecond) // let it read where the stream stands
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), "running→review") && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	stop()
+	<-done
+	got := out.String()
+	if !strings.Contains(got, "FP-1 running→review r1") || strings.Contains(got, "queued→running") {
+		t.Fatalf("followed:\n%s", got)
+	}
+}
+
+func writeFile(dir, name string) error { return os.WriteFile(filepath.Join(dir, name), nil, 0o644) }

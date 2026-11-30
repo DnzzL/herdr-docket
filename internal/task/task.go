@@ -397,3 +397,16 @@ func Slug(title string) string {
 	}
 	return strings.Trim(b.String(), "-")
 }
+
+// Event is one transition of a task, as the captain reads it. To is a state,
+// or "idle" for a running task whose worker has stopped.
+type Event struct {
+	ID     int    `json:"id"`
+	At     string `json:"at"`
+	Repo   string `json:"repo"`
+	Task   string `json:"task"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Round  int    `json:"round"`
+	Reason string `json:"reason"`
+}

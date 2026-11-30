@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DnzzL/herdr-docket/internal/act"
 	"github.com/DnzzL/herdr-docket/internal/config"
@@ -56,6 +57,7 @@ const usage = `docket - tasks worked by coding agents in herdr
   autopilot note "<progress>"                          (captain)
   settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
   agents [--json]                                      the agents, their models and efforts
+  events [--repo DIR] [--follow]                       one line per transition; --follow: only new ones, until stopped
   notify "<one line>" [--repo DIR]                     tell the person, through notify.command
   --on MACHINE <command>   run the command on another herdr machine
 
@@ -203,6 +205,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.agents(rest)
 	case "notify":
 		return c.notifyCmd(ctx, rest)
+	case "events":
+		return c.events(ctx, rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return nil
@@ -326,6 +330,7 @@ func (c *cmd) fill(x *store.Tx, repo string) ([]change, error) {
 func (c *cmd) apply(ctx context.Context, changes []change) error {
 	var errs []error
 	for _, ch := range changes {
+		c.emit(ctx, ch)
 		t, err := c.effect(ctx, ch)
 		more, serr := c.save(ctx, t, err)
 		if err != nil {
@@ -334,6 +339,58 @@ func (c *cmd) apply(ctx context.Context, changes []change) error {
 		errs = append(errs, serr, c.apply(ctx, more))
 	}
 	return errors.Join(errs...)
+}
+
+// emit appends the change to its repo's event stream when the state moved.
+// A failure to record it is reported, never fatal: the move already happened.
+func (c *cmd) emit(ctx context.Context, ch change) {
+	if ch.old.State == ch.new.State {
+		return
+	}
+	e := task.Event{Repo: ch.new.Repo, Task: ch.new.ID, From: string(ch.old.State),
+		To: string(ch.new.State), Round: ch.new.Round, Reason: oneLine(reason(ch))}
+	if err := c.st.Do(ctx, func(x *store.Tx) error { return x.AddEvent(e) }); err != nil {
+		fmt.Fprintf(c.warn, "docket: %s: event: %v\n", e.Task, err)
+	}
+}
+
+// reason is the one-line why of a transition.
+func reason(ch change) string {
+	t, n := ch.old, ch.new
+	switch {
+	case n.State == task.Failed:
+		return n.Status
+	case n.State == task.Done:
+		return "accepted"
+	case n.State == task.Cancelled:
+		return "cancelled"
+	case n.State == task.Queued:
+		return "queued"
+	case t.State == task.Queued && n.State == task.Running:
+		return "worker started"
+	case t.State == task.Running && n.State == task.Review:
+		return "worker ready, review started"
+	case t.State == task.Running && n.State == task.Ready:
+		return "worker ready, no review"
+	case t.State == task.Ready && n.State == task.Running:
+		return "sent back: " + n.Feedback[len(n.Feedback)-1]
+	}
+	found, must := 0, 0
+	for _, f := range n.Findings {
+		if f.Round == n.Round {
+			found++
+			if slices.Contains(n.MustFix, f.Level) {
+				must++
+			}
+		}
+	}
+	switch {
+	case n.State == task.Running:
+		return fmt.Sprintf("%d must-fix findings sent to the worker", must)
+	case found == 0:
+		return "review passed"
+	}
+	return fmt.Sprintf("review ended with %d findings left to you", found)
 }
 
 func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
@@ -1103,4 +1160,49 @@ func (c *cmd) notifyCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	return a.Notify(ctx, filepath.Base(dir)+": needs you", oneLine(pos[0]))
+}
+
+// events prints the repo's transitions, one line each: task, from → to, round,
+// reason. With --follow it prints only the ones to come, until stopped.
+func (c *cmd) events(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("events", flag.ContinueOnError)
+	repo := fs.String("repo", "", "")
+	follow := fs.Bool("follow", false, "")
+	if _, err := parse(fs, args, 0, "only --repo DIR and --follow"); err != nil {
+		return err
+	}
+	dir, err := c.repoRoot(ctx, *repo)
+	if err != nil {
+		return err
+	}
+	after := 0
+	if *follow { // from now on: a Monitor must not replay history
+		if err := c.st.Do(ctx, func(x *store.Tx) error {
+			all, err := x.Events(dir, 0)
+			if len(all) > 0 {
+				after = all[len(all)-1].ID
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	for {
+		var evs []task.Event
+		if err := c.st.Do(ctx, func(x *store.Tx) (err error) { evs, err = x.Events(dir, after); return err }); err != nil {
+			return err
+		}
+		for _, e := range evs {
+			fmt.Fprintf(c.out, "%s %s %s→%s r%d %s\n", e.At, e.Task, e.From, e.To, e.Round, e.Reason)
+			after = e.ID
+		}
+		if !*follow {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Second):
+		}
+	}
 }

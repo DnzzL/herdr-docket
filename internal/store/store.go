@@ -39,6 +39,12 @@ CREATE TABLE IF NOT EXISTS settings (
 	value   TEXT NOT NULL,
 	PRIMARY KEY (scope, key)
 );
+CREATE TABLE IF NOT EXISTS events (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	repo    TEXT NOT NULL,
+	data    TEXT NOT NULL              -- the event as JSON
+);
+CREATE INDEX IF NOT EXISTS events_repo ON events(repo, id);
 CREATE TABLE IF NOT EXISTS counters (
 	prefix  TEXT PRIMARY KEY,
 	n       INTEGER NOT NULL
@@ -258,4 +264,42 @@ func (x *Tx) SetSetting(scope, k, v string) error {
 func (x *Tx) UnsetSetting(scope, k string) error {
 	_, err := x.tx.ExecContext(x.ctx, `DELETE FROM settings WHERE scope = ? AND key = ?`, scope, k)
 	return err
+}
+
+// AddEvent appends a transition to its repo's stream.
+func (x *Tx) AddEvent(e task.Event) error {
+	e.At = x.now
+	data, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	if _, err := x.tx.ExecContext(x.ctx, `INSERT INTO events(repo, data) VALUES(?, ?)`, e.Repo, data); err != nil {
+		return fmt.Errorf("store: add event: %v", err)
+	}
+	return nil
+}
+
+// Events returns the events of repo ("" for every repo) after id, oldest first.
+func (x *Tx) Events(repo string, after int) ([]task.Event, error) {
+	rows, err := x.tx.QueryContext(x.ctx,
+		`SELECT id, data FROM events WHERE id > ? AND (? = '' OR repo = ?) ORDER BY id`, after, repo, repo)
+	if err != nil {
+		return nil, fmt.Errorf("store: events: %v", err)
+	}
+	defer rows.Close()
+	var out []task.Event
+	for rows.Next() {
+		var e task.Event
+		var data []byte
+		if err := rows.Scan(&e.ID, &data); err != nil {
+			return nil, err
+		}
+		id := e.ID
+		if err := json.Unmarshal(data, &e); err != nil {
+			return nil, fmt.Errorf("store: decode event: %v", err)
+		}
+		e.ID = id
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
