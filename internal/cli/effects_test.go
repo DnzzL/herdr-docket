@@ -228,10 +228,10 @@ func TestAcceptCheckIgnoresUncommittedAndUntrackedFiles(t *testing.T) {
 	}
 }
 
-func TestAcceptCheckTimesOut(t *testing.T) {
+func TestAcceptCheckTimesOutAndKillsItsChildren(t *testing.T) {
 	e := newEnv(t)
 	e.gitRepo()
-	e.ok(nil, "settings", "set", "accept.check", "sleep 30", "--repo", e.repo)
+	e.ok(nil, "settings", "set", "accept.check", "sleep 37.5 && true", "--repo", e.repo) // sh forks sleep
 	e.ok(nil, "settings", "set", "accept.check_timeout", "1s", "--repo", e.repo)
 	tk := e.readyWith("feature.txt", "done")
 	start := time.Now()
@@ -240,6 +240,43 @@ func TestAcceptCheckTimesOut(t *testing.T) {
 		t.Errorf("took %s: %q", time.Since(start), out)
 	}
 	e.wantState(tk.ID, "running")
+	if err := exec.Command("pgrep", "-f", "sleep 37.5").Run(); err == nil {
+		exec.Command("pkill", "-f", "sleep 37.5").Run()
+		t.Errorf("the check's child survived the timeout")
+	}
+}
+
+func TestAcceptRechecksOnceWhenTheBaseMovesDuringTheCheck(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	runs := filepath.Join(t.TempDir(), "runs")
+	// the first run lands a commit on main, as a concurrent accept would
+	check := fmt.Sprintf("echo x >> %[1]s; [ $(wc -l < %[1]s) -gt 1 ] || git -C %[2]s -c user.name=a -c user.email=a@a commit -q --allow-empty -m race", runs, e.repo)
+	e.ok(nil, "settings", "set", "accept.check", check, "--repo", e.repo)
+	tk := e.readyWith("feature.txt", "done")
+	e.ok(nil, "accept", tk.ID)
+	e.wantState(tk.ID, "done")
+	if b, _ := os.ReadFile(runs); strings.Count(string(b), "x") != 2 {
+		t.Errorf("check ran %q, want twice", b)
+	}
+	if n := e.git(e.repo, "log", "--oneline", "--grep=race"); n == "" {
+		t.Errorf("the racing commit is not on main")
+	}
+	if _, err := os.Stat(filepath.Join(e.repo, "feature.txt")); err != nil {
+		t.Errorf("main lacks the work: %v", err)
+	}
+}
+
+func TestAcceptStopsWithAClearMessageWhenTheBaseKeepsMoving(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.ok(nil, "settings", "set", "accept.check", fmt.Sprintf("git -C %s -c user.name=a -c user.email=a@a commit -q --allow-empty -m race", e.repo), "--repo", e.repo)
+	tk := e.readyWith("feature.txt", "done")
+	_, errs, code := e.run(nil, "accept", tk.ID)
+	if code == 0 || !strings.Contains(errs, "moved again while the check ran") || strings.Contains(errs, "fatal") {
+		t.Fatalf("exit %d %q", code, errs)
+	}
+	e.wantState(tk.ID, "ready")
 }
 
 func TestAcceptBlocksOnAFailingCheckAndSendsItToTheWorker(t *testing.T) {

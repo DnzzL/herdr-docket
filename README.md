@@ -124,12 +124,10 @@ checkout of the rebased, committed tip, before the merge: uncommitted and
 untracked files in the worktree are not there (so neither are `node_modules`
 or `.env`: have the command install what it needs). A non-zero exit, or more
 than `accept.check_timeout` (default `10m`), blocks the accept, prints the
-end of the output and sends it to the worker like a rejection.
-
-### Known gaps
-
-- With `pr = true` the merge happens on GitHub: `accept.check` doesn't run.
-  Rely on the pull request's own checks.
+end of the output and sends it to the worker like a rejection. The timeout
+kills the command's whole process group. If the base (another accept) or the
+branch moved while the check ran, accept replays the rebase and the check once
+more, then stops with a message to accept again.
 
 ## Merge: ask, checks or auto
 
@@ -223,6 +221,10 @@ effort = "medium"                  # low | medium | high | xhigh | max, for agen
 setup = ""                         # e.g. "devenv shell if present, else install packages; copy .env from the main folder"
 finish = ""                        # e.g. "run just check"
 
+[accept]
+check = ""                         # e.g. "go test ./...": run on the rebased tip before accept merges
+check_timeout = "10m"
+
 [review]
 on = true
 rounds = 1                         # fix rounds a review may ask for
@@ -267,6 +269,8 @@ review.rounds = 2
 
 ## Known gaps
 
+- With `pr = true` the merge happens on GitHub: `accept.check` doesn't run.
+  Rely on the pull request's own checks.
 - Clicks in the panels are not covered by tests. Their rendering was checked
   by hand, and every button calls a `docket` command that is tested. The
   layout's Automations tab was not opened.

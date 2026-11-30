@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/DnzzL/herdr-docket/internal/config"
@@ -432,7 +433,7 @@ func (e *CheckError) Error() string { return "accept.check failed: " + e.Cmd + "
 // runCheck runs the repo's accept.check on a clean checkout of the task's
 // committed tip, so uncommitted or untracked files can't make it pass. It
 // gives up after accept.check_timeout.
-func (a Act) runCheck(ctx context.Context, t task.Task) error {
+func (a Act) runCheck(ctx context.Context, t task.Task, tip string) error {
 	cmdline := strings.TrimSpace(a.Cfg.Accept.Check)
 	if cmdline == "" {
 		return nil
@@ -443,7 +444,7 @@ func (a Act) runCheck(ctx context.Context, t task.Task) error {
 	}
 	dir := filepath.Join(tmp, "tip")
 	defer os.RemoveAll(tmp)
-	if _, err := git(ctx, t.Repo, "worktree", "add", "--detach", dir, t.Branch); err != nil {
+	if _, err := git(ctx, t.Repo, "worktree", "add", "--detach", dir, tip); err != nil {
 		return err
 	}
 	defer git(context.WithoutCancel(ctx), t.Repo, "worktree", "remove", "--force", dir) //nolint:errcheck // tmp is removed anyway
@@ -455,7 +456,9 @@ func (a Act) runCheck(ctx context.Context, t task.Task) error {
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "sh", "-c", cmdline)
 	cmd.Dir = dir
-	cmd.WaitDelay = 5 * time.Second // a child holding the pipes open can't hang us
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group, not just sh
+	cmd.WaitDelay = 5 * time.Second                                                      // a child holding the pipes open can't hang us
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
@@ -480,32 +483,62 @@ func (a Act) Merge(ctx context.Context, t task.Task) error {
 	if t.Branch == "" {
 		return nil // worked in place, nothing to merge
 	}
-	if _, err := git(ctx, t.Repo, "merge-base", "--is-ancestor", t.Base, t.Branch); err != nil {
-		if _, err := git(ctx, t.Worktree, "rebase", t.Base); err != nil {
-			git(ctx, t.Worktree, "rebase", "--abort") //nolint:errcheck // nothing to abort when it didn't start
-			return fmt.Errorf("%w %s", ErrConflict, t.Base)
+	// A base or branch that moves during a long check sends it round once more.
+	for attempt := 0; ; attempt++ {
+		if _, err := git(ctx, t.Repo, "merge-base", "--is-ancestor", t.Base, t.Branch); err != nil {
+			if _, err := git(ctx, t.Worktree, "rebase", t.Base); err != nil {
+				git(ctx, t.Worktree, "rebase", "--abort") //nolint:errcheck // nothing to abort when it didn't start
+				return fmt.Errorf("%w %s", ErrConflict, t.Base)
+			}
+		}
+		tip, err := git(ctx, t.Repo, "rev-parse", t.Branch)
+		if err != nil {
+			return err
+		}
+		if err := a.runCheck(ctx, t, tip); err != nil {
+			return err
+		}
+		err = a.fastForward(ctx, t, tip)
+		if !errors.Is(err, errStale) {
+			return err
+		}
+		if attempt > 0 {
+			return fmt.Errorf("%s or %s moved again while the check ran: accept again", t.Base, t.Branch)
 		}
 	}
-	if err := a.runCheck(ctx, t); err != nil {
-		return err
-	}
-	return a.fastForward(ctx, t)
 }
 
-func (a Act) fastForward(ctx context.Context, t task.Task) error {
+// errStale means the base or the branch moved since the tip was checked.
+var errStale = errors.New("moved since the check")
+
+// fastForward moves the base to tip, the commit that was checked, and removes
+// the worktree and the branch.
+func (a Act) fastForward(ctx context.Context, t task.Task, tip string) error {
+	if now, _ := git(ctx, t.Repo, "rev-parse", t.Branch); now != tip {
+		return errStale // a commit landed on the branch: not checked, not merged
+	}
+	if _, err := git(ctx, t.Repo, "merge-base", "--is-ancestor", t.Base, tip); err != nil {
+		return errStale // another accept moved the base
+	}
 	head, err := git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return err
 	}
 	if head == t.Base {
-		if _, err := git(ctx, t.Repo, "merge", "--ff-only", t.Branch); err != nil {
+		if _, err := git(ctx, t.Repo, "merge", "--ff-only", tip); err != nil {
 			if in := inTheWay(ctx, t); len(in) > 0 {
 				return fmt.Errorf("%s has uncommitted changes the merge would overwrite (%s): commit or stash them, then accept again",
 					t.Repo, strings.Join(in, ", "))
 			}
+			if _, aerr := git(ctx, t.Repo, "merge-base", "--is-ancestor", t.Base, tip); aerr != nil {
+				return errStale
+			}
 			return err
 		}
-	} else if _, err := git(ctx, t.Repo, "fetch", ".", t.Branch+":"+t.Base); err != nil {
+	} else if _, err := git(ctx, t.Repo, "fetch", ".", tip+":refs/heads/"+t.Base); err != nil {
+		if _, aerr := git(ctx, t.Repo, "merge-base", "--is-ancestor", t.Base, tip); aerr != nil {
+			return errStale
+		}
 		return err
 	}
 	if _, err := git(ctx, t.Repo, "worktree", "remove", "--force", t.Worktree); err != nil {
