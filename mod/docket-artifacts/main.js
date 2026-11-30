@@ -4,6 +4,9 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
 import { exec, theme, machines, readTextFile, checking, window, props } from "herdr";
 
+// The app and non-interactive ssh run with a bare PATH: look for docket where it is installed.
+const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec docket "$@"', "docket", ...args], opts);
+
 const base = (p) => (p ?? "").split("/").filter(Boolean).pop() ?? "";
 
 export default class DocketProofs extends View {
@@ -23,7 +26,7 @@ export default class DocketProofs extends View {
       const where = [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
       const lists = await Promise.all(where.map(async (on) => {
         try {
-          const r = await exec("docket", ["ls", "--all", "--json"], { on, timeout: 10000 });
+          const r = await docket(["ls", "--all", "--json"], { on, timeout: 10000 });
           return r.code === 0 ? JSON.parse(r.stdout).map((t) => ({ ...t, machine: on ?? "" })) : [];
         } catch { return []; }
       }));

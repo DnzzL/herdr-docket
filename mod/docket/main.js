@@ -4,6 +4,9 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
 import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings } from "herdr";
 
+// The app and non-interactive ssh run with a bare PATH: look for docket where it is installed.
+const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec docket "$@"', "docket", ...args], opts);
+
 const GROUPS = [
   ["needs", "Needs you"],
   ["ready", "Ready"],
@@ -69,7 +72,7 @@ export default class Docket extends View {
       const where = [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
       const lists = await Promise.all(where.map(async (on) => {
         try {
-          const r = await exec("docket", ["ls", "--all", "--json"], { on, timeout: 10000 });
+          const r = await docket(["ls", "--all", "--json"], { on, timeout: 10000 });
           if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
           delete this.errors[on ?? ""];
           return JSON.parse(r.stdout).map((t) => ({ ...t, machine: on ?? "" }));
@@ -91,7 +94,7 @@ export default class Docket extends View {
     const sp = this.space();
     if (!sp?.folder) { this.pilot = null; return; }
     try {
-      const r = await exec("docket", ["autopilot", "--repo", sp.folder, "--json"], { on: sp.machine, timeout: 10000 });
+      const r = await docket(["autopilot", "--repo", sp.folder, "--json"], { on: sp.machine, timeout: 10000 });
       const p = r.code === 0 ? JSON.parse(r.stdout) : null;
       if (p && (!this.pilot || this.pilot.direction !== p.direction)) this.direction.set_value(p.direction ?? "");
       this.pilot = p ? { ...p, machine: sp.machine ?? "" } : null;
@@ -121,7 +124,7 @@ export default class Docket extends View {
   // exists. docket starts the captain when none runs.
   openCaptain(cx, p) {
     cx.spawn(async (cx) => {
-      const r = await exec("docket", ["captain", "--repo", p.repo], { on: p.machine || null, timeout: 60000 })
+      const r = await docket(["captain", "--repo", p.repo], { on: p.machine || null, timeout: 60000 })
         .catch((e) => ({ code: 1, stderr: String(e) }));
       if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
       const term = p.machine ? `${p.machine}/${r.stdout.trim()}` : r.stdout.trim();
@@ -156,7 +159,7 @@ export default class Docket extends View {
   loadAgents(cx, machine) {
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("docket", ["agents", "--json"], { on: machine || null, timeout: 10000 });
+        const r = await docket(["agents", "--json"], { on: machine || null, timeout: 10000 });
         if (r.code === 0) this.agents = JSON.parse(r.stdout);
       } catch {}
       cx.notify();
@@ -197,7 +200,7 @@ export default class Docket extends View {
     const p = this.prefs;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("docket", ["settings", "--json", ...this.scopeArgs()], { on: p.machine || null, timeout: 10000 });
+        const r = await docket(["settings", "--json", ...this.scopeArgs()], { on: p.machine || null, timeout: 10000 });
         if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
         p.rows = JSON.parse(r.stdout).settings;
         for (const row of p.rows) {
@@ -343,7 +346,7 @@ export default class Docket extends View {
 
   tick() {
     const where = [null, ...machines().filter((m) => m.name && m.layout === "ready").map((m) => m.name)];
-    for (const on of where) exec("docket", ["tick"], { on, timeout: 60000 }).catch(() => {});
+    for (const on of where) docket(["tick"], { on, timeout: 60000 }).catch(() => {});
   }
 
   // docket <args> on the task's machine, then refresh.
@@ -353,7 +356,7 @@ export default class Docket extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("docket", args, { on: machine || null, timeout: 60000 });
+        const r = await docket(args, { on: machine || null, timeout: 60000 });
         if (r.code !== 0) this.message = (r.stderr || r.stdout).trim().replace(/^docket: /, "");
         else if (done) done(cx); // its own cx: never one from an earlier call
       } catch (e) {
