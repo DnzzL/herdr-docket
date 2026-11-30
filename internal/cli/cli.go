@@ -895,6 +895,7 @@ func (c *cmd) tick(ctx context.Context, args []string) error {
 			errs = append(errs, err)
 		}
 	}
+	errs = append(errs, c.watchPRs(ctx, tasks))
 	errs = append(errs, c.checkPRs(ctx, tasks))
 	repos := map[string]bool{}
 	for _, t := range tasks {
@@ -948,6 +949,55 @@ func (c *cmd) watchIdle(ctx context.Context, a act.Act, id string, idle bool) er
 		c.notify(ctx, a, *flagged, "worker idle: "+flagged.Status)
 	}
 	return err
+}
+
+// watchPRs flags a running or ready task whose pull request was merged or
+// closed by someone else: the task needs the person ("accept" or "closed"),
+// an event says so, once. It never accepts or cancels. A repo whose pull
+// request can't be read (no gh, another forge) is skipped silently.
+func (c *cmd) watchPRs(ctx context.Context, tasks []task.Task) error {
+	var errs []error
+	for i, t := range tasks {
+		if (t.State != task.Running && t.State != task.Ready) || t.PR == "" {
+			continue
+		}
+		a, err := c.actFor(t.Repo)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		pr, err := a.PRState(ctx, t)
+		if err != nil || (pr != "merged" && pr != "closed" && pr != "open") {
+			continue
+		}
+		if pr == "open" {
+			pr = ""
+		}
+		var flagged bool
+		err = c.st.Do(ctx, func(x *store.Tx) error {
+			now, err := x.Get(t.ID)
+			if err != nil || now.State != t.State || now.PRState == pr {
+				return err
+			}
+			now.PRState = pr
+			tasks[i] = now
+			if pr == "" {
+				return x.Put(now)
+			}
+			flagged = true
+			if err := x.AddEvent(task.Event{Repo: now.Repo, Task: now.ID, From: string(now.State), To: "pr-" + pr, Round: now.Round,
+				Reason: "its pull request was " + pr + ", the task is still " + string(now.State)}); err != nil {
+				return err
+			}
+			return x.Put(now)
+		})
+		errs = append(errs, err)
+		if flagged && err == nil {
+			c.markWake(ctx, t.Repo, t.ID+" pr "+pr)
+			c.notify(ctx, a, tasks[i], "pull request "+pr)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 var errMoved = errors.New("task moved on")

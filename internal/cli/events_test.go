@@ -211,3 +211,52 @@ func TestVerdictSurvivesItsReviewerBeingKilled(t *testing.T) {
 		t.Errorf("not notified: %q", e.read("notified"))
 	}
 }
+
+func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
+	e := newEnv(t)
+	e.config("pr = true\n")
+	e.gitRepo()
+	origin := filepath.Join(e.dir, "origin.git")
+	e.git(e.dir, "init", "-q", "--bare", origin)
+	e.git(e.repo, "remote", "add", "origin", origin)
+	e.git(e.repo, "push", "-q", "origin", "main")
+
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "f.txt", "v1")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.ok(nil, "reject", id, "more") // running again, its PR kept
+	e.wantState(id, "running")
+
+	// no forge answer: silent
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("unknown PR: needs you %q", *tk.NeedsYou)
+	}
+
+	os.WriteFile(filepath.Join(e.hc, "pr-state"), []byte("MERGED\n"), 0o644)
+	e.ok(nil, "tick")
+	tk = e.show(id)
+	if tk.State != "running" || tk.NeedsYou == nil || *tk.NeedsYou != "accept" {
+		t.Fatalf("merged: got %s, %v", tk.State, tk.NeedsYou)
+	}
+	if !strings.Contains(e.ok(nil, "ls", "--repo", e.repo), "[needs you: accept]") {
+		t.Error("ls must say accept")
+	}
+	got := e.events()
+	if !strings.Contains(got[len(got)-1], "running→pr-merged") {
+		t.Fatalf("events: %v", got)
+	}
+	n := len(got)
+	e.ok(nil, "tick")
+	if len(e.events()) != n {
+		t.Error("a second tick must not repeat the event")
+	}
+
+	os.WriteFile(filepath.Join(e.hc, "pr-state"), []byte("CLOSED\n"), 0o644)
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou == nil || *tk.NeedsYou != "closed" {
+		t.Fatalf("closed: %v", tk.NeedsYou)
+	}
+	e.wantState(id, "running")
+}

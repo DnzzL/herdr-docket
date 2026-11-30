@@ -120,6 +120,7 @@ type Task struct {
 	Base      string    `json:"base"` // branch the work starts from and merges into
 	Branch    string    `json:"branch"`
 	PR        string    `json:"pr"` // its pull request URL, when the repo uses them
+	PRState   string    `json:"pr_state"` // "merged" or "closed" once tick saw it so; "" while open or unknown
 	Worktree  string    `json:"worktree"`
 	Terminal  string    `json:"terminal"`   // the worker's
 	Reviewer  string    `json:"reviewer"`   // the current reviewer's terminal
@@ -138,7 +139,17 @@ type Task struct {
 
 // NeedsYou says why the person must act on the task, or "" when nothing waits
 // on them. An agent waiting for a reply is herdr's to know, not docket's.
+// A pull request merged or closed behind a live task's back is the person's
+// to settle: accept the task, or cancel it.
 func (t Task) NeedsYou() string {
+	if t.State == Running || t.State == Ready {
+		switch t.PRState {
+		case "merged":
+			return "accept"
+		case "closed":
+			return "closed"
+		}
+	}
 	switch t.State {
 	case Ready:
 		return "accept"
@@ -165,7 +176,7 @@ func refuse(t Task, what string) error {
 // move puts t in state to with a status that says so: a worker's last words
 // never outlive the state they were about.
 func (t Task) move(to State, status string) Task {
-	t.State, t.Status, t.Idle, t.IdleSince = to, status, false, ""
+	t.State, t.Status, t.Idle, t.IdleSince, t.PRState = to, status, false, "", ""
 	return t
 }
 

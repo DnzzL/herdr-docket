@@ -46,7 +46,8 @@ keeps a copy outside the worktree.
 
 **Needs you**:
 A task waiting on the person, with its reason: `accept` (ready: green, good
-news), `failed` (red), `idle` (running, but its worker has stopped for
+news; also a running task whose pull request was merged), `closed` (a running or
+ready task whose pull request was closed unmerged: red), `failed` (red), `idle` (running, but its worker has stopped for
 `idle_after`: red), or `reply` (its agent waits for an answer: red, known to
 the panel from herdr, not to docket).
 

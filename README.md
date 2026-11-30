@@ -66,7 +66,7 @@ docket add "Use it in the portal" --start auto --after FP-12,FP-13   # starts on
 docket add "Portal API" --base feat/portal   # branch from, rebase on and accept into feat/portal (must exist)
 docket ls                       # this repo's tasks, under a "repo DIR" line (--all: every repo)
                                 # outside git, with no tasks there: "no repo here: use --repo DIR or --all"
-                                # "[needs you: accept|failed|idle]" ends a line that waits on you
+                                # "[needs you: accept|closed|failed|idle]" ends a line that waits on you
 docket show FP-12               # state, status, findings, proof
 docket accept FP-12             # merge into the base branch, remove the worktree
 docket reject FP-12 "also handle the empty list"
@@ -136,7 +136,8 @@ docket events [--repo DIR] --follow    # only the ones to come, until stopped
 ```
 
 A line is: time, task, `from→to`, review round, reason. `to` is a state, or
-`idle` when a running task's worker has stopped (see below).
+`idle` when a running task's worker has stopped, `pr-merged` or `pr-closed`
+when its pull request was settled elsewhere (see below).
 
 ## Keep it moving: `tick`
 
@@ -150,6 +151,10 @@ Captain tab) to a terminal that has a parent. Each run, `tick`:
   `idle_after`: `ls` and `show` say "needs you: idle", an event and a
   notification go out, and the captain's autopilot is woken. The worker
   speaking or working again clears it;
+- flags a running or ready task whose pull request (read with `gh`) was merged
+  or closed by someone else: "needs you: accept" or "needs you: closed", and
+  an event `pr-merged` or `pr-closed`. It never accepts or cancels; a repo
+  `gh` can't read is skipped;
 - merges ready tasks whose pull request checks passed, when `merge = "checks"`,
   and sends back those whose checks failed;
 - wakes the captain of each repo whose autopilot is on.

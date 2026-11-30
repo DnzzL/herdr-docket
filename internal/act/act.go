@@ -392,6 +392,16 @@ func (a Act) Discard(ctx context.Context, t task.Task) error {
 	return nil
 }
 
+// PRState reads the task's pull request on GitHub: "open", "merged" or
+// "closed". An error means unknown (no gh, no access, another forge).
+func (a Act) PRState(ctx context.Context, t task.Task) (string, error) {
+	out, err := run(ctx, t.Repo, "gh", "pr", "view", t.PR, "--json", "state", "--jq", ".state")
+	if err != nil {
+		return "", err
+	}
+	return strings.ToLower(strings.TrimSpace(out)), nil
+}
+
 // Publish pushes the task's branch and opens its pull request the first time.
 func (a Act) Publish(ctx context.Context, t task.Task) (task.Task, error) {
 	if !a.Cfg.PR || t.Branch == "" {

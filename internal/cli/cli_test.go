@@ -56,6 +56,7 @@ const fakeGH = `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKEHC/gh.log"
 [ "$1 $2" = "pr create" ] && echo "https://github.com/acme/portal/pull/7"
 [ "$1 $2" = "pr merge" ] && [ -e "$FAKEHC/on-merge" ] && sh "$FAKEHC/on-merge"
+if [ "$1 $2" = "pr view" ]; then cat "$FAKEHC/pr-state" 2>/dev/null || { echo "no forge" >&2; exit 1; }; fi
 if [ "$1 $2" = "pr checks" ]; then cat "$FAKEHC/checks" 2>/dev/null || echo '[]'; fi
 exit 0
 `
