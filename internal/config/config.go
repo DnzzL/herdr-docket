@@ -16,9 +16,10 @@ import (
 
 type Config struct {
 	MaxRunning int                       `toml:"max_running"`
-	Worktrees  string                    `toml:"worktrees"` // where task worktrees go
-	PR         bool                      `toml:"pr"`        // a GitHub pull request per task, merged on accept
-	Merge      string                    `toml:"merge"`     // ask | checks | auto
+	Worktrees  string                    `toml:"worktrees"`  // where task worktrees go
+	PR         bool                      `toml:"pr"`         // a GitHub pull request per task, merged on accept
+	Merge      string                    `toml:"merge"`      // ask | checks | auto
+	IdleAfter  string                    `toml:"idle_after"` // a Go duration: how long an idle worker may sit on a running task
 	Captain    Role                      `toml:"captain"`
 	Autopilot  Autopilot                 `toml:"autopilot"`
 	Worker     Role                      `toml:"worker"`
@@ -112,6 +113,7 @@ func Default() Config {
 		Worker:     Role{Agent: "claude", Model: "sonnet", Effort: "medium"},
 		Merge:      "ask",
 		Accept:     Accept{CheckTimeout: "10m"},
+		IdleAfter:  "10m",
 		Captain:    Role{Agent: "claude", Model: "sonnet", Effort: "low"},
 		Autopilot:  Autopilot{Every: "60m", Rules: Rules},
 		Review:     Review{On: true, Rounds: 1, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high"},
@@ -210,6 +212,9 @@ func (c Config) validate() error {
 	}
 	if d, err := time.ParseDuration(c.Accept.CheckTimeout); err != nil || d <= 0 {
 		errs = append(errs, fmt.Errorf("accept.check_timeout: %q is not a duration like 10m", c.Accept.CheckTimeout))
+	}
+	if d, err := time.ParseDuration(c.IdleAfter); err != nil || d < 0 {
+		errs = append(errs, fmt.Errorf("idle_after: %q is not a duration like 10m", c.IdleAfter))
 	}
 	for _, e := range []string{c.Worker.Effort, c.Review.Effort, c.Captain.Effort} {
 		if e != "" && !slices.Contains(Efforts, e) {

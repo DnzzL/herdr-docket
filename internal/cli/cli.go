@@ -857,12 +857,15 @@ func (c *cmd) tick(ctx context.Context, args []string) error {
 			continue
 		}
 		if addr != "" {
-			alive, err := a.Alive(ctx, addr)
+			alive, agent, err := a.Agent(ctx, addr)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %v (left as is)", t.ID, err))
 				continue
 			}
 			if alive {
+				if t.State == task.Running {
+					errs = append(errs, c.watchIdle(ctx, a, t.ID, agent == "idle" || agent == "done"))
+				}
 				continue
 			}
 		}
@@ -889,6 +892,47 @@ func (c *cmd) tick(ctx context.Context, args []string) error {
 	}
 	errs = append(errs, c.wakePilots(ctx))
 	return errors.Join(errs...)
+}
+
+// watchIdle tracks a running task's live worker: once it has sat idle for
+// idle_after, the task needs the person ("idle") and an event says so. A
+// worker that works again, or speaks, clears it.
+func (c *cmd) watchIdle(ctx context.Context, a act.Act, id string, idle bool) error {
+	after, err := time.ParseDuration(a.Cfg.IdleAfter)
+	if err != nil {
+		return err
+	}
+	var flagged *task.Task
+	err = c.st.Do(ctx, func(x *store.Tx) error {
+		t, err := x.Get(id)
+		if err != nil || t.State != task.Running {
+			return err
+		}
+		switch {
+		case !idle && t.IdleSince == "", idle && t.Idle:
+			return nil
+		case !idle:
+			t.Idle, t.IdleSince = false, ""
+		case t.IdleSince == "":
+			t.IdleSince = x.Now()
+		}
+		since, _ := time.Parse(time.RFC3339, t.IdleSince)
+		if idle && !t.Idle && time.Since(since) >= after {
+			t.Idle = true
+			flagged = &t
+			err = x.AddEvent(task.Event{Repo: t.Repo, Task: t.ID, From: string(t.State), To: "idle", Round: t.Round,
+				Reason: fmt.Sprintf("worker idle since %s, the task is still running", t.IdleSince)})
+			if err != nil {
+				return err
+			}
+		}
+		return x.Put(t)
+	})
+	if flagged != nil && err == nil {
+		c.markWake(ctx, flagged.Repo, flagged.ID+" idle")
+		c.notify(ctx, a, *flagged, "worker idle: "+flagged.Status)
+	}
+	return err
 }
 
 var errMoved = errors.New("task moved on")
@@ -1094,6 +1138,9 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 	}
 	for _, v := range views {
 		fmt.Fprintf(c.out, "%-8s %-9s %s", v.ID, v.State, v.Title)
+		if v.NeedsYou != nil {
+			fmt.Fprintf(c.out, "  [needs you: %s]", *v.NeedsYou)
+		}
 		if len(v.WaitingOn) > 0 {
 			fmt.Fprintf(c.out, "  (%s)", waitText(v.WaitingOn, tasks))
 		}

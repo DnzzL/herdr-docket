@@ -110,3 +110,55 @@ func TestFollowPrintsOnlyTheTransitionsToCome(t *testing.T) {
 }
 
 func writeFile(dir, name string) error { return os.WriteFile(filepath.Join(dir, name), nil, 0o644) }
+
+func TestAnIdleWorkerOnARunningTaskNeedsYou(t *testing.T) {
+	e := newEnv(t)
+	e.config(`idle_after = "1h"`)
+	id := e.add("x", "--start", "auto")
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("idle for a moment only: needs you %q", *tk.NeedsYou)
+	}
+
+	e.config(`idle_after = "0s"`)
+	e.ok(nil, "tick")
+	tk := e.show(id)
+	if tk.State != "running" || tk.NeedsYou == nil || *tk.NeedsYou != "idle" {
+		t.Fatalf("got %+v, want running, needs you idle", tk)
+	}
+	if !strings.Contains(e.ok(nil, "show", id), "needs you: idle") || !strings.Contains(e.ok(nil, "ls", "--repo", e.repo), "[needs you: idle]") {
+		t.Error("show and ls must say idle")
+	}
+	if got := e.events(); !strings.HasPrefix(got[len(got)-1], "FP-1 running→idle r0 worker idle since") {
+		t.Fatalf("events: %v", got)
+	}
+	if !strings.Contains(e.read("notified"), "FP-1 worker idle") {
+		t.Errorf("not notified: %q", e.read("notified"))
+	}
+	n := len(e.events())
+	e.ok(nil, "tick")
+	if len(e.events()) != n {
+		t.Error("a second tick must not repeat the event")
+	}
+
+	// the worker busy again, or speaking: no longer idle
+	writeFile(e.hc, "busy-t1")
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("working again: needs you %q", *tk.NeedsYou)
+	}
+}
+
+func TestAFixReachesAnIdleWorkerWithNoHumanStep(t *testing.T) {
+	e := newEnv(t) // the fake worker is idle (hc status "idle") the whole time
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "finding", "blocker", "data loss")
+	e.ok(reviewer(id), "verdict", "fail")
+	if log := e.hcLog(); !strings.Contains(log, "send t1 Review round 1 found:\n- [blocker] data loss") {
+		t.Fatalf("worker not told:\n%s", log)
+	}
+	if tk := e.show(id); tk.State != "running" || tk.Status != "fixing review round 1" {
+		t.Fatalf("got %+v", tk)
+	}
+}

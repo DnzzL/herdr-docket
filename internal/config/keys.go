@@ -75,6 +75,7 @@ var keys = map[string]key{
 	"task.finish":          str(func(c *Config) *string { return &c.Task.Finish }),
 	"review.rules":         str(func(c *Config) *string { return &c.Review.Rules }),
 	"autopilot.rules":      str(func(c *Config) *string { return &c.Autopilot.Rules }),
+	"idle_after":           str(func(c *Config) *string { return &c.IdleAfter }),
 	"review.must_fix": {
 		get: func(c Config) string { return strings.Join(c.Review.MustFix, ",") },
 		set: func(c *Config, v string) error {

@@ -45,8 +45,8 @@ The worker's Markdown account of what changed and how it was checked. docket
 keeps a copy outside the worktree.
 
 **Needs you**:
-A task waiting on the person: ready (accept it), failed, or its agent waiting
-for a reply. The panel shows ready tasks apart, in green: only failed and
+A task waiting on the person: ready (accept it), failed, or running with an
+idle worker (idle for `idle_after`). The panel shows ready tasks apart, in green: only failed and
 waiting tasks are red.
 
 **Tick**:

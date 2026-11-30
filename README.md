@@ -99,9 +99,16 @@ docket verdict fail                          # reviewer: ends the review
 Each finding has an id (`F1`) and a state: open, fixed or wontfix. A later
 round's reviewer is given the open findings and must mark each with `resolve`
 and its evidence before `verdict` is accepted. `docket show` lists the open
-findings; `--all` lists every one. A failing review sends the task back to its worker only when that round found
-an open `must_fix` finding and a fix round is left. Otherwise the task goes to you with
-its findings. Exit codes: `2` means the command doesn't apply to the task's
+findings; `--all` lists every one. A failing review sends the task back to its
+worker only when that round found an open `must_fix` finding and a fix round is
+left. docket then types the round's findings into the worker's terminal itself
+(the same way `reject` sends your feedback), starting a new worker in the same
+worktree if the old one ended. That is the only path: the task is `running`
+again, with no human step. Otherwise the task goes to you with its findings.
+
+A task's `status` always describes its current state: each move rewrites it
+(`in review, round 1`, `fixing review round 1`, `sent back: …`), and only the
+worker's `docket status` replaces it while the task runs. Exit codes: `2` means the command doesn't apply to the task's
 state, `64` means bad usage.
 
 ## Events
@@ -126,6 +133,10 @@ Agents are its children: herdr-app only gives a pane (Open conversation, the
 Captain tab) to a terminal that has a parent. Each run, `tick`:
 
 - fails tasks whose agent has ended, and starts queued tasks in free slots;
+- flags a running task whose worker has been idle (`hc` says idle or done) for
+  `idle_after`: `ls` and `show` say "needs you: idle", an event and a
+  notification go out, and the captain's autopilot is woken. The worker
+  speaking or working again clears it;
 - merges ready tasks whose pull request checks passed, when `merge = "checks"`,
   and sends back those whose checks failed;
 - wakes the captain of each repo whose autopilot is on.
@@ -232,6 +243,7 @@ All keys are optional. These are the defaults:
 ```toml
 max_running = 4                    # tasks at once, per repo
 worktrees = "~/.herdr/worktrees"
+idle_after = "10m"                 # an idle worker on a running task needs you after this
 pr = false                         # a GitHub pull request per task
 merge = "ask"                      # ask | checks (needs pr) | auto
 

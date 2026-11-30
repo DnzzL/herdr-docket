@@ -276,22 +276,31 @@ func (a Act) Alive(ctx context.Context, addr string) (bool, error) {
 // doesn't know (exit 3) or that finished is not alive; any other failure (hc
 // missing, core down) is an error, never a death.
 func (a Act) State(ctx context.Context, addr string) (alive, busy bool, err error) {
+	alive, agent, err := a.Agent(ctx, addr)
+	return alive, agent == "working" || agent == "blocked", err
+}
+
+// Agent is State's source: whether the terminal lives, and what hc says its
+// agent is doing ("working", "blocked", "idle", "done"; "" when it doesn't say).
+func (a Act) Agent(ctx context.Context, addr string) (alive bool, agent string, err error) {
 	out, err := exec.CommandContext(ctx, "hc", "get", addr, "--json").Output()
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 3 {
-		return false, false, nil
+		return false, "", nil
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("hc get %s: %v", addr, err)
+		return false, "", fmt.Errorf("hc get %s: %v", addr, err)
 	}
 	var r struct {
 		State  string
 		Status *struct{ State string }
 	}
 	if err := json.Unmarshal(out, &r); err != nil {
-		return false, false, fmt.Errorf("hc get %s: %v", addr, err)
+		return false, "", fmt.Errorf("hc get %s: %v", addr, err)
 	}
-	busy = r.Status != nil && (r.Status.State == "working" || r.Status.State == "blocked")
-	return r.State == "live", busy, nil
+	if r.Status != nil {
+		agent = r.Status.State
+	}
+	return r.State == "live", agent, nil
 }
 
 // Checks reads the task's pull request checks: "pass" (all passed or none
