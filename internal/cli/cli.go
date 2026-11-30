@@ -44,7 +44,7 @@ func usagef(format string, a ...any) error {
 const usage = `docket - tasks worked by coding agents in herdr
 
   add "<title>" [--prompt P] [--start manual|next|auto] [--agent A] [--model M] [--effort E]
-                [--review on|off] [--repo DIR]
+                [--review on|off] [--after ID[,ID]] [--repo DIR]
   start <id> [--next]
   ls [--repo DIR | --all] [--state S] [--json]
 <<<<<<< HEAD
@@ -194,7 +194,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	case "reject":
 		return c.reject(ctx, rest)
 	case "cancel":
-		return c.byID(ctx, rest, "cancel", task.Task.Cancel)
+		return c.cancel(ctx, rest)
 	case "tick":
 		return c.tick(ctx, rest)
 	case "captain":
@@ -448,6 +448,7 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 	effort := fs.String("effort", "", "")
 	review := fs.String("review", "", "")
 	repo := fs.String("repo", "", "")
+	after := fs.String("after", "", "")
 	pos, err := parse(fs, args, 1, `"<title>"`)
 	if err != nil {
 		return err
@@ -496,6 +497,19 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 	}
 	var started []change
 	err = c.st.Do(ctx, func(x *store.Tx) error {
+		for _, id := range strings.Split(*after, ",") {
+			if id = strings.TrimSpace(id); id == "" || slices.Contains(t.After, id) {
+				continue
+			}
+			d, err := x.Get(id)
+			if err != nil {
+				return fmt.Errorf("add: --after: %w", err)
+			}
+			if d.Repo != dir {
+				return usagef("add: --after %s is a task of another repo", id)
+			}
+			t.After = append(t.After, id)
+		}
 		if t, err = x.Add(task.Prefix(filepath.Base(dir)), t); err != nil {
 			return err
 		}
@@ -583,8 +597,58 @@ func (c *cmd) reject(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.mutate(ctx, pos[0], func(t task.Task) (task.Task, error) { return t.Reject(pos[1]) })
-	return err
+	if _, err = c.mutate(ctx, pos[0], func(t task.Task) (task.Task, error) { return t.Reject(pos[1]) }); err != nil {
+		return err
+	}
+	return c.sayWaiting(ctx, pos[0])
+}
+
+func (c *cmd) cancel(ctx context.Context, args []string) error {
+	pos, err := parse(flag.NewFlagSet("cancel", flag.ContinueOnError), args, 1, "<id>")
+	if err != nil {
+		return err
+	}
+	if _, err = c.mutate(ctx, pos[0], task.Task.Cancel); err != nil {
+		return err
+	}
+	return c.sayWaiting(ctx, pos[0])
+}
+
+// sayWaiting tells which tasks still wait on id after it was cancelled or
+// sent back: they keep waiting, never start without it.
+func (c *cmd) sayWaiting(ctx context.Context, id string) error {
+	var all []task.Task
+	if err := c.st.Do(ctx, func(x *store.Tx) error {
+		t, err := x.Get(id)
+		if err != nil {
+			return err
+		}
+		all, err = x.List(t.Repo)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, t := range all {
+		if (t.State == task.Todo || t.State == task.Queued) && slices.Contains(t.After, id) {
+			fmt.Fprintf(c.out, "%s still %s\n", t.ID, waitText(t.WaitingOn(all), all))
+		}
+	}
+	return nil
+}
+
+// waitText reads "waiting on FP-5", naming the state of a dependency that
+// will not finish by itself.
+func waitText(ids []string, all []task.Task) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = id
+		for _, d := range all {
+			if d.ID == id && (d.State == task.Cancelled || d.State == task.Failed) {
+				parts[i] += " (" + string(d.State) + ")"
+			}
+		}
+	}
+	return "waiting on " + strings.Join(parts, ", ")
 }
 
 // agent returns the task id of the calling agent, checking it holds role.
@@ -839,11 +903,13 @@ func (c *cmd) checkPRs(ctx context.Context, tasks []task.Task) error {
 // view is a task as docket prints it: the stored task plus derived fields.
 type view struct {
 	task.Task
-	NeedsYou *string `json:"needs_you"`
+	NeedsYou  *string  `json:"needs_you"`
+	WaitingOn []string `json:"waiting_on"` // ids of the unfinished tasks it waits for
 }
 
-func viewOf(t task.Task) view {
-	v := view{Task: t}
+// viewOf derives a task's view; all is every task of its repo.
+func viewOf(t task.Task, all []task.Task) view {
+	v := view{Task: t, WaitingOn: t.WaitingOn(all)}
 	if n := t.NeedsYou(); n != "" {
 		v.NeedsYou = &n
 	}
@@ -859,15 +925,25 @@ func (c *cmd) show(ctx context.Context, args []string) error {
 		return err
 	}
 	var t task.Task
-	if err := c.st.Do(ctx, func(x *store.Tx) error { t, err = x.Get(pos[0]); return err }); err != nil {
+	var all []task.Task
+	if err := c.st.Do(ctx, func(x *store.Tx) error {
+		if t, err = x.Get(pos[0]); err != nil {
+			return err
+		}
+		all, err = x.List(t.Repo)
+		return err
+	}); err != nil {
 		return err
 	}
 	if *asJSON {
-		return json.NewEncoder(c.out).Encode(viewOf(t))
+		return json.NewEncoder(c.out).Encode(viewOf(t, all))
 	}
 	fmt.Fprintf(c.out, "%s  %s  %s\n", t.ID, t.State, t.Title)
 	if n := t.NeedsYou(); n != "" {
 		fmt.Fprintf(c.out, "needs you: %s\n", n)
+	}
+	if w := t.WaitingOn(all); len(w) > 0 {
+		fmt.Fprintln(c.out, waitText(w, all))
 	}
 	for _, kv := range [][2]string{{"status", t.Status}, {"proof", t.Proof}, {"prompt", t.Prompt}} {
 		if kv[1] != "" {
@@ -930,14 +1006,18 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 	views := []view{}
 	for _, t := range tasks {
 		if *state == "" || string(t.State) == *state {
-			views = append(views, viewOf(t))
+			views = append(views, viewOf(t, tasks))
 		}
 	}
 	if *asJSON {
 		return json.NewEncoder(c.out).Encode(views)
 	}
 	for _, v := range views {
-		fmt.Fprintf(c.out, "%-8s %-9s %s\n", v.ID, v.State, v.Title)
+		fmt.Fprintf(c.out, "%-8s %-9s %s", v.ID, v.State, v.Title)
+		if len(v.WaitingOn) > 0 {
+			fmt.Fprintf(c.out, "  (%s)", waitText(v.WaitingOn, tasks))
+		}
+		fmt.Fprintln(c.out)
 	}
 	return nil
 }

@@ -62,6 +62,7 @@ question.
 
 ```bash
 docket add "Cache the portal lists" --prompt "5 min TTL, with a test" --start auto
+docket add "Use it in the portal" --start auto --after FP-12,FP-13   # starts once both are done
 docket ls                       # this repo's tasks, under a "repo DIR" line (--all: every repo)
                                 # outside a repo: "no repo here: use --repo DIR or --all"
 docket show FP-12               # state, status, findings, proof
@@ -71,6 +72,11 @@ docket start FP-13 --next       # a todo or failed task, ahead of the queue
 docket send FP-12 "use the v2 endpoint"   # type into its worker's terminal (--reviewer: its reviewer's)
 docket cancel FP-14             # stops its agents, removes its worktree (kept if it has uncommitted changes)
 ```
+
+A task added with `--after` is not started (`auto` and `next` included) until
+every task it lists is accepted. `ls` and `show` say `waiting on FP-12`. If a
+dependency is cancelled or sent back, the task keeps waiting, and `cancel` and
+`reject` name the tasks left waiting. Dependencies are tasks of the same repo.
 
 Or ask the captain. The panel's Captain button opens it as the space's first
 tab, named Captain, and starts it if none runs. `docket captain` does the same

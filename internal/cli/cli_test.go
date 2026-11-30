@@ -531,3 +531,65 @@ func TestSendTypesIntoWorkerOrReviewerAndRefusesFinished(t *testing.T) {
 		t.Fatal("send to an unknown task succeeded")
 	}
 }
+
+func TestAfterHoldsATaskUntilItsDependenciesAreDone(t *testing.T) {
+	e := newEnv(t)
+	a := e.add("first", "--start", "auto", "--review", "off")
+	b := e.add("second", "--start", "auto", "--after", a)
+	n := e.add("third", "--start", "next", "--after", a+","+b)
+	e.wantState(b, "queued") // free slots, yet it waits
+	e.wantState(n, "queued")
+
+	var tk struct {
+		WaitingOn []string `json:"waiting_on"`
+	}
+	json.Unmarshal([]byte(e.ok(nil, "show", n, "--json")), &tk)
+	if strings.Join(tk.WaitingOn, ",") != a+","+b {
+		t.Fatalf("waiting_on %v", tk.WaitingOn)
+	}
+	if out := e.ok(nil, "show", b); !strings.Contains(out, "waiting on "+a+"\n") {
+		t.Fatalf("show: %q", out)
+	}
+	if out := e.ok(nil, "ls", "--repo", e.repo); !strings.Contains(out, "second") || !strings.Contains(out, "(waiting on "+a+")") {
+		t.Fatalf("ls: %q", out)
+	}
+
+	e.ok(worker(a), "ready", "--proof", e.proof())
+	e.wantState(b, "queued") // ready is not accepted yet
+	e.ok(nil, "accept", a)
+	e.wantState(b, "running")
+	e.wantState(n, "queued") // still waits on b
+	if out := e.ok(nil, "show", n); !strings.Contains(out, "waiting on "+b+"\n") {
+		t.Fatalf("show after a: %q", out)
+	}
+	if !strings.Contains(e.ok(nil, "ls", "--repo", e.repo), "second") {
+		t.Fatal("ls lost b")
+	}
+
+	if _, errs, code := e.run(nil, "add", "--repo", e.repo, "x", "--after", "FP-99"); code == 0 || !strings.Contains(errs, "FP-99") {
+		t.Fatalf("--after unknown task: exit %d, %q", code, errs)
+	}
+}
+
+func TestCancelOrRejectOfADependencyKeepsTheTaskWaiting(t *testing.T) {
+	e := newEnv(t)
+	a := e.add("first", "--start", "auto", "--review", "off")
+	b := e.add("second", "--start", "auto", "--after", a)
+	if out := e.ok(nil, "cancel", a); !strings.Contains(out, b+" still waiting on "+a+" (cancelled)") {
+		t.Fatalf("cancel printed %q", out)
+	}
+	e.wantState(b, "queued")
+	if out := e.ok(nil, "show", b); !strings.Contains(out, "waiting on "+a+" (cancelled)") {
+		t.Fatalf("show: %q", out)
+	}
+	e.ok(nil, "tick")
+	e.wantState(b, "queued")
+
+	c := e.add("third", "--start", "auto", "--review", "off")
+	d := e.add("fourth", "--start", "auto", "--after", c)
+	e.ok(worker(c), "ready", "--proof", e.proof())
+	if out := e.ok(nil, "reject", c, "redo"); !strings.Contains(out, d+" still waiting on "+c+"\n") {
+		t.Fatalf("reject printed %q", out)
+	}
+	e.wantState(d, "queued")
+}

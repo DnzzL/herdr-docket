@@ -123,6 +123,7 @@ type Task struct {
 	Worktree string    `json:"worktree"`
 	Terminal string    `json:"terminal"` // the worker's
 	Reviewer string    `json:"reviewer"` // the current reviewer's terminal
+	After    []string  `json:"after"`    // tasks that must be done before this one starts
 	Status   string    `json:"status"`
 	Proof    string    `json:"proof"`
 	Findings []Finding `json:"findings"`
@@ -299,8 +300,21 @@ func (t Task) Cancel() (Task, error) {
 	return t, nil
 }
 
+// WaitingOn returns the ids of the tasks t must wait for: those listed in
+// After that are not done, among all. A task is not started while it has any.
+func (t Task) WaitingOn(all []Task) []string {
+	out := []string{}
+	for _, id := range t.After {
+		if !slices.ContainsFunc(all, func(d Task) bool { return d.ID == id && d.State == Done }) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // ToStart picks which queued tasks begin, given the active count and the slot
-// limit: next before auto, then oldest first. tasks must be in creation order.
+// limit: next before auto, then oldest first. A task waiting on others is
+// skipped. tasks must be in creation order.
 func ToStart(tasks []Task, max int) []Task {
 	free := max
 	var queued []Task
@@ -312,6 +326,7 @@ func ToStart(tasks []Task, max int) []Task {
 			queued = append(queued, t)
 		}
 	}
+	queued = slices.DeleteFunc(queued, func(t Task) bool { return len(t.WaitingOn(tasks)) > 0 })
 	if free <= 0 {
 		return nil
 	}

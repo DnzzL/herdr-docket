@@ -30,6 +30,11 @@ What changed for someone using the plugin. Dates are release dates.
 - Accept heals what it can: it rebases on a base that moved on, sends
   conflicts back to the worker, and merges into a base that isn't checked out.
   It names your uncommitted files when they are in the way.
+- `docket send <id> "<message>"` types into a task's worker terminal
+  (`--reviewer`: its reviewer's), and errors if that terminal has finished.
+- `docket add --after <id>[,<id>]`: the task starts once those are accepted.
+- `docket ready` confirms the new state and round. `docket ls` names the repo,
+  and says so when run outside one.
 - `review.rules`: what every reviewer checks besides the task, in Settings.
 - Restarting a failed task talks to its worker when it still runs, instead of
   failing on "name taken". Errors no longer quote a worker's whole brief.
