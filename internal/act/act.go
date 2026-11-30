@@ -470,10 +470,24 @@ func prText(t task.Task) (string, string) {
 	return title, pr + ".body"
 }
 
+// ErrUnpublished means a worktree can't be dropped: it may hold work the
+// merged pull request doesn't.
+var ErrUnpublished = errors.New("not accepted, nothing deleted")
+
 // MergePR merges the task's pull request on GitHub, then removes the
 // worktree and both branches and brings the local base up to date. Only the merge itself can fail the accept.
 func (a Act) MergePR(ctx context.Context, t task.Task) error {
-	if t.PRState != "merged" { // someone merged it already: only the cleanup is left
+	state, head, err := a.PRState(ctx, t)
+	switch {
+	case err == nil && state == "merged":
+		// Someone merged it: only the cleanup is left, and only when the branch
+		// holds nothing the merge didn't take. Any doubt refuses, deleting nothing.
+		if why := a.Unpublished(ctx, t, head); why != "" {
+			return fmt.Errorf("%w: %s", ErrUnpublished, why)
+		}
+	case err != nil && t.PRState == "merged":
+		return fmt.Errorf("%w: the pull request can't be read to check what was merged (%v)", ErrUnpublished, err)
+	default:
 		if _, err := run(ctx, t.Repo, "gh", "pr", "merge", t.PR, "--squash"); err != nil {
 			return err
 		}

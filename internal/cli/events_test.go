@@ -235,6 +235,7 @@ func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
 	}
 
 	os.WriteFile(filepath.Join(e.hc, "pr-state"), []byte("MERGED\n"), 0o644)
+	os.WriteFile(filepath.Join(e.hc, "pr-head"), []byte(e.git(tk.Worktree, "rev-parse", "HEAD")), 0o644)
 	e.ok(nil, "tick")
 	tk = e.show(id)
 	if tk.State != "running" || tk.NeedsYou == nil || *tk.NeedsYou != "accept" {
@@ -265,6 +266,10 @@ func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
 	os.WriteFile(filepath.Join(e.hc, "pr-head"), []byte(e.git(tk.Worktree, "rev-parse", "HEAD")), 0o644)
 	e.ok(nil, "tick")
 	e.commit(tk.Worktree, "later.txt", "v2")
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou == nil || *tk.NeedsYou != "newer" {
+		t.Fatalf("merged PR, newer commits: needs you %v, want newer", tk.NeedsYou)
+	}
 	if _, _, code := e.run(nil, "accept", id); code == 0 {
 		t.Fatal("accept with unpublished commits: exit 0")
 	}
@@ -292,6 +297,19 @@ func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
 
 	// nothing past the merged head: the person can accept the running task
 	e.git(tk.Worktree, "reset", "-q", "--hard", "HEAD~1")
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou == nil || *tk.NeedsYou != "accept" {
+		t.Fatalf("tip == merged head: needs you %v, want accept", tk.NeedsYou)
+	}
+	// the live read fails while "merged" is stored: nothing is deleted
+	os.Rename(filepath.Join(e.hc, "pr-state"), filepath.Join(e.hc, "pr-state.off"))
+	if _, _, code := e.run(nil, "accept", id); code == 0 {
+		t.Fatal("accept with gh failing: exit 0")
+	}
+	if _, err := os.Stat(tk.Worktree); err != nil {
+		t.Fatalf("worktree lost: %v", err)
+	}
+	os.Rename(filepath.Join(e.hc, "pr-state.off"), filepath.Join(e.hc, "pr-state"))
 	e.ok(nil, "accept", id)
 	e.wantState(id, "done")
 	if strings.Contains(e.read("hc/gh.log"), "pr merge") {

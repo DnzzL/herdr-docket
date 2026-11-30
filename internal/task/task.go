@@ -120,7 +120,7 @@ type Task struct {
 	Base      string    `json:"base"` // branch the work starts from and merges into
 	Branch    string    `json:"branch"`
 	PR        string    `json:"pr"`       // its pull request URL, when the repo uses them
-	PRState   string    `json:"pr_state"` // "merged" or "closed" once tick saw it so; "" while open or unknown
+	PRState   string    `json:"pr_state"` // "merged", "newer" (merged, but the branch holds more) or "closed" once tick saw it so; "" while open or unknown
 	Worktree  string    `json:"worktree"`
 	Terminal  string    `json:"terminal"`   // the worker's
 	Reviewer  string    `json:"reviewer"`   // the current reviewer's terminal
@@ -148,6 +148,8 @@ func (t Task) NeedsYou() string {
 			return "accept"
 		case "closed":
 			return "closed"
+		case "newer":
+			return "newer"
 		}
 	}
 	switch t.State {

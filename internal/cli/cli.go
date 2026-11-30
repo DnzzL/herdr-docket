@@ -966,8 +966,11 @@ func (c *cmd) watchPRs(ctx context.Context, tasks []task.Task) error {
 			errs = append(errs, err)
 			continue
 		}
-		pr, _, err := a.PRState(ctx, t)
-		if err != nil || (pr != "merged" && pr != "closed" && pr != "open") {
+		pr, head, err := a.PRState(ctx, t)
+		if err == nil && pr == "merged" && a.Unpublished(ctx, t, head) != "" {
+			pr = "newer" // the merge didn't take everything the branch holds
+		}
+		if err != nil || (pr != "merged" && pr != "newer" && pr != "closed" && pr != "open") {
 			continue
 		}
 		if pr == "open" {
@@ -986,7 +989,7 @@ func (c *cmd) watchPRs(ctx context.Context, tasks []task.Task) error {
 			}
 			flagged = true
 			if err := x.AddEvent(task.Event{Repo: now.Repo, Task: now.ID, From: string(now.State), To: "pr-" + pr, Round: now.Round,
-				Reason: "its pull request was " + pr + ", the task is still " + string(now.State)}); err != nil {
+				Reason: "its pull request was " + strings.Replace(pr, "newer", "merged, the branch has newer commits", 1) + ", the task is still " + string(now.State)}); err != nil {
 				return err
 			}
 			return x.Put(now)
@@ -1023,14 +1026,6 @@ func (c *cmd) acceptTask(ctx context.Context, t task.Task) error {
 	if err != nil {
 		return err
 	}
-	if t.PR != "" {
-		if pr, head, err := a.PRState(ctx, t); err == nil && pr == "merged" { // merged elsewhere: never drop work that wasn't in it
-			if why := a.Unpublished(ctx, t, head); why != "" {
-				return fmt.Errorf("%s not accepted, %s: nothing deleted. Open its conversation to settle those commits, or cancel", t.ID, why)
-			}
-			t.PRState = "merged"
-		}
-	}
 	moved := t.Review && t.BaseHead != "" && a.BaseHead(ctx, t) != t.BaseHead // since the reviewer's last round
 	merge := a.Merge
 	if t.PR != "" {
@@ -1048,6 +1043,9 @@ func (c *cmd) acceptTask(ctx context.Context, t task.Task) error {
 		}
 		fmt.Fprintf(c.out, "%s: check failed, sent back to its worker\n%s\n", t.ID, ce.Tail)
 		return nil
+	}
+	if errors.Is(err, act.ErrUnpublished) {
+		return fmt.Errorf("%s %w. Open its conversation to settle those commits, or cancel", t.ID, err)
 	}
 	if errors.Is(err, act.ErrConflict) {
 		why := fmt.Sprintf("Your branch conflicts with %s, which moved on: rebase on %s, resolve the conflicts, run the checks, then say ready again.", t.Base, t.Base)
