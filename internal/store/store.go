@@ -276,7 +276,20 @@ func (x *Tx) AddEvent(e task.Event) error {
 	if _, err := x.tx.ExecContext(x.ctx, `INSERT INTO events(repo, data) VALUES(?, ?)`, e.Repo, data); err != nil {
 		return fmt.Errorf("store: add event: %v", err)
 	}
-	return nil
+	// keep each repo's last EventsKept: a stream to follow, not a history
+	_, err = x.tx.ExecContext(x.ctx, `DELETE FROM events WHERE repo = ? AND id NOT IN
+		(SELECT id FROM events WHERE repo = ? ORDER BY id DESC LIMIT ?)`, e.Repo, e.Repo, EventsKept)
+	return err
+}
+
+// EventsKept is how many events each repo's stream keeps.
+const EventsKept = 500
+
+// LastEvent is the id of repo's newest event, 0 when it has none.
+func (x *Tx) LastEvent(repo string) (int, error) {
+	var id int
+	err := x.tx.QueryRowContext(x.ctx, `SELECT COALESCE(MAX(id), 0) FROM events WHERE repo = ?`, repo).Scan(&id)
+	return id, err
 }
 
 // Events returns the events of repo ("" for every repo) after id, oldest first.
