@@ -119,7 +119,7 @@ type Task struct {
 	MustFix   []Level   `json:"must_fix"`
 	Base      string    `json:"base"` // branch the work starts from and merges into
 	Branch    string    `json:"branch"`
-	PR        string    `json:"pr"` // its pull request URL, when the repo uses them
+	PR        string    `json:"pr"`       // its pull request URL, when the repo uses them
 	PRState   string    `json:"pr_state"` // "merged" or "closed" once tick saw it so; "" while open or unknown
 	Worktree  string    `json:"worktree"`
 	Terminal  string    `json:"terminal"`   // the worker's
