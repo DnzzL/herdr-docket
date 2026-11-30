@@ -413,3 +413,22 @@ func TestReviewerBriefCarriesDeliveryRuleAndOpenFindings(t *testing.T) {
 		t.Fatalf("round 2 brief lacks the open finding:\n%s", log)
 	}
 }
+
+func TestMessagesToAWorkerClearItsInputLineFirst(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "finding", "major", "bug")
+	e.ok(reviewer(id), "verdict", "fail")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "resolve", "F1", "fixed", "ok")
+	e.ok(reviewer(id), "verdict", "pass")
+	e.ok(nil, "reject", id, "more")
+	log := e.hcLog()
+	for _, what := range []string{"Review round 1 found", "The person sent the work back"} {
+		i := strings.Index(log, "send t1 "+what)
+		if i < 0 || !strings.HasSuffix(log[:i], "keys t1 ctrl+u\n") {
+			t.Errorf("no ctrl+u right before %q:\n%s", what, log)
+		}
+	}
+}

@@ -200,8 +200,11 @@ func (a Act) StartCaptain(ctx context.Context, repo, prefix, note string) (strin
 		a.Cfg.Captain, brief)
 }
 
-// Send types text into the terminal at addr and presses enter.
+// Send types text into the terminal at addr and presses enter. A half-typed
+// draft in its input line is cleared first (ctrl+u), so it is never submitted
+// with the text. A failed clear is not an error: the send still goes.
 func (a Act) Send(ctx context.Context, addr, text string) error {
+	run(ctx, "", "hc", "keys", addr, "ctrl+u") //nolint:errcheck // best effort
 	_, err := run(ctx, "", "hc", "send", addr, text)
 	return err
 }
@@ -499,6 +502,7 @@ func (a Act) workerBrief(t task.Task) string {
 
 Report with docket (already set up for you):
 - At the start and at each step: %[1]s status "<what you're doing now, at most 40 characters>"
+- docket types its messages into your input line: ignore any draft text already there.
 - If something blocks you or the task is unclear: set your status to why, ask in this chat and wait.
 - Run the project's checks before you say you're done.
 - If you change what people see: screenshot it before and after, from a local or preview run, never production, and put both in the proof. If you can't, say why under "Not proven".%[2]s
