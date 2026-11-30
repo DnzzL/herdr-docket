@@ -175,6 +175,41 @@ func TestAcceptRebasesWhenBaseMovedOn(t *testing.T) {
 	}
 }
 
+func TestAcceptRunsTheCheckOnTheRebasedTipAndMerges(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.ok(nil, "settings", "set", "accept.check", "test -f other.txt && test -f feature.txt", "--repo", e.repo)
+	tk := e.readyWith("feature.txt", "done")
+	e.commit(e.repo, "other.txt", "someone else")
+	out := e.ok(nil, "accept", tk.ID)
+	if !strings.Contains(out, "moved on since the last review") {
+		t.Errorf("rebase not said: %q", out)
+	}
+	e.wantState(tk.ID, "done") // the check saw both files: it ran after the rebase
+}
+
+func TestAcceptBlocksOnAFailingCheckAndSendsItToTheWorker(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.ok(nil, "settings", "set", "accept.check", "echo build broke; exit 3", "--repo", e.repo)
+	tk := e.readyWith("feature.txt", "done")
+	before := e.git(e.repo, "rev-parse", "main")
+	out := e.ok(nil, "accept", tk.ID)
+	if !strings.Contains(out, "build broke") {
+		t.Errorf("output tail not printed: %q", out)
+	}
+	e.wantState(tk.ID, "running")
+	if got := e.show(tk.ID).Feedback; len(got) != 1 || !strings.Contains(got[0], "build broke") {
+		t.Errorf("feedback %q", got)
+	}
+	if after := e.git(e.repo, "rev-parse", "main"); after != before {
+		t.Errorf("main moved despite the failing check")
+	}
+	if _, err := os.Stat(tk.Worktree); err != nil {
+		t.Errorf("worktree gone: %v", err)
+	}
+}
+
 func TestAcceptSendsAConflictBackToTheWorker(t *testing.T) {
 	e := newEnv(t)
 	e.gitRepo()

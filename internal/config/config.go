@@ -24,6 +24,7 @@ type Config struct {
 	Worker     Role                      `toml:"worker"`
 	Review     Review                    `toml:"review"`
 	Task       Task                      `toml:"task"`
+	Accept     Accept                    `toml:"accept"`
 	Agents     map[string]Agent          `toml:"agents"`
 	Notify     Notify                    `toml:"notify"`
 	Repos      map[string]toml.Primitive `toml:"repos"`
@@ -44,6 +45,11 @@ type Role struct {
 type Task struct {
 	Setup  string `toml:"setup"`  // steps before the work (devenv shell, copy .env…)
 	Finish string `toml:"finish"` // steps before it says ready (run the checks…)
+}
+
+// Accept is what accept does before it merges.
+type Accept struct {
+	Check string `toml:"check"` // shell command run on the rebased tip, in the task's worktree; none by default
 }
 
 type Autopilot struct {

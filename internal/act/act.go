@@ -413,20 +413,58 @@ func (a Act) MergePR(ctx context.Context, t task.Task) error {
 // ErrConflict means the task's branch doesn't replay cleanly on its base.
 var ErrConflict = errors.New("conflicts with its base")
 
+// CheckError means accept.check failed on the rebased tip. Tail is the end of
+// its output.
+type CheckError struct {
+	Cmd  string
+	Tail string
+}
+
+func (e *CheckError) Error() string { return "accept.check failed: " + e.Cmd + "\n" + e.Tail }
+
+// runCheck runs the repo's accept.check in the task's worktree.
+func (a Act) runCheck(ctx context.Context, t task.Task) error {
+	cmdline := strings.TrimSpace(a.Cfg.Accept.Check)
+	if cmdline == "" {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
+	cmd.Dir = t.Worktree
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) > 30 {
+		lines = lines[len(lines)-30:]
+	}
+	return &CheckError{Cmd: cmdline, Tail: strings.Join(lines, "\n")}
+}
+
 // Merge brings the base branch to the task's work, then removes the worktree
 // and the merged branch. A base that moved on gets the work replayed on it
-// (rebase); one checked out moves in its checkout, one not checked out moves
-// alone. It never touches uncommitted changes: it names the ones in its way.
-func (a Act) Merge(ctx context.Context, t task.Task) error {
+// (rebase), and rebased reports it. The repo's accept.check then runs on the
+// tip, and a failure stops the merge (*CheckError). A base checked out moves
+// in its checkout, one not checked out moves alone. It never touches
+// uncommitted changes: it names the ones in its way.
+func (a Act) Merge(ctx context.Context, t task.Task) (rebased bool, err error) {
 	if t.Branch == "" {
-		return nil // worked in place, nothing to merge
+		return false, nil // worked in place, nothing to merge
 	}
 	if _, err := git(ctx, t.Repo, "merge-base", "--is-ancestor", t.Base, t.Branch); err != nil {
 		if _, err := git(ctx, t.Worktree, "rebase", t.Base); err != nil {
 			git(ctx, t.Worktree, "rebase", "--abort") //nolint:errcheck // nothing to abort when it didn't start
-			return fmt.Errorf("%w %s", ErrConflict, t.Base)
+			return false, fmt.Errorf("%w %s", ErrConflict, t.Base)
 		}
+		rebased = true
 	}
+	if err := a.runCheck(ctx, t); err != nil {
+		return rebased, err
+	}
+	return rebased, a.fastForward(ctx, t)
+}
+
+func (a Act) fastForward(ctx context.Context, t task.Task) error {
 	head, err := git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return err

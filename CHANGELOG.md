@@ -4,6 +4,8 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
+- `accept.check`: a per-repo command run on the rebased tip before accept
+  merges. A failure blocks the merge and goes back to the worker.
 - **A rewrite.** docket now hands coding tasks to agents in their own git
   worktrees, has a second agent review them, and waits for you to accept the
   proof. Accepting merges the work. The Backlog.md and Basecamp queues, the

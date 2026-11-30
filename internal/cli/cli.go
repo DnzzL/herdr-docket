@@ -728,18 +728,33 @@ func (c *cmd) acceptTask(ctx context.Context, t task.Task) error {
 	if err != nil {
 		return err
 	}
-	merge := a.Merge
+	var rebased bool
+	merge := func(ctx context.Context, t task.Task) (err error) { rebased, err = a.Merge(ctx, t); return err }
 	if t.PR != "" {
 		merge = a.MergePR
 	}
-	if err := merge(ctx, t); errors.Is(err, act.ErrConflict) {
+	var ce *act.CheckError
+	err = merge(ctx, t)
+	if rebased {
+		fmt.Fprintf(c.out, "%s: %s moved on since the last review: rebased onto it\n", t.ID, t.Base)
+	}
+	if errors.As(err, &ce) {
+		why := fmt.Sprintf("The check `%s` failed on your branch rebased on %s. Fix it, then say ready again.\n\n%s", ce.Cmd, t.Base, ce.Tail)
+		if _, err := c.mutate(ctx, t.ID, func(t task.Task) (task.Task, error) { return t.Reject(why) }); err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "%s: check failed, sent back to its worker\n%s\n", t.ID, ce.Tail)
+		return nil
+	}
+	if errors.Is(err, act.ErrConflict) {
 		why := fmt.Sprintf("Your branch conflicts with %s, which moved on: rebase on %s, resolve the conflicts, run the checks, then say ready again.", t.Base, t.Base)
 		if _, err := c.mutate(ctx, t.ID, func(t task.Task) (task.Task, error) { return t.Reject(why) }); err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "%s conflicts with %s: sent back to its worker to rebase\n", t.ID, t.Base)
 		return nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return err
 	}
 	_, err = c.mutate(ctx, t.ID, task.Task.Accept)
