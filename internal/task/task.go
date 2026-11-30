@@ -69,14 +69,20 @@ type Finding struct {
 	Checked  int          `json:"checked"`
 }
 
-// Upgrade gives findings stored before ids and states an id and the open
-// state, so every reader sees the same shape.
+// Upgrade gives findings stored before ids and states an id and a state, so
+// every reader sees the same shape. Those of an earlier round count as fixed:
+// nobody was asked to track them, and a reviewer running under the old brief
+// must never have its verdict refused for them. This round's stay open.
 func (t Task) Upgrade() Task {
 	t.Findings = slices.Clone(t.Findings)
 	for i := range t.Findings {
 		if t.Findings[i].ID == 0 {
 			t.Findings[i].ID = i + 1
 			t.Findings[i].Checked = t.Findings[i].Round
+			if t.Findings[i].Round < t.Round {
+				t.Findings[i].State = FindingFixed
+				t.Findings[i].Evidence = "stored before findings had states"
+			}
 		}
 		if t.Findings[i].State == "" {
 			t.Findings[i].State = FindingOpen
@@ -224,7 +230,8 @@ func (t Task) Resolve(id int, st FindingState, evidence string) (Task, error) {
 }
 
 // Verdict ends a review. A fail sends the task back to its worker only when
-// this round found something the task must fix and a fix round is left;
+// a finding the task must fix is still open (this round's or an earlier one's)
+// and a fix round is left;
 // otherwise the task goes to the person with its findings.
 func (t Task) Verdict(pass bool) (Task, error) {
 	if t.State != Review {

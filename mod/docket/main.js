@@ -45,6 +45,7 @@ export default class Docket extends View {
     this.proof = {};        // proof path → its Markdown
     this.shape = {};        // proof path → the change's shape (.docket/shape.md), or null
     this.shapeOpen = false;
+    this.allFindings = false;
     this.diff = {};         // diff key → { files: [{ path, add, del }], lines: { path → lines }, all: { path → true } }
     this.since = "all";     // the diff shown: "all" since the base, or "last" since the last review
     this.folded = { done: true };
@@ -652,12 +653,22 @@ export default class Docket extends View {
           }, t)));
     }
     if (task.status && !n) body.child(section("Now")).child(div().child(task.status));
-    const open = (task.findings || []).filter((f) => f.state === "open");
-    if (open.length) {
-      body.child(section("Review findings")).children(open.map((f, i) =>
+    const all = task.findings || [];
+    const open = all.filter((f) => f.state === "open");
+    const shown = this.allFindings ? all : open;
+    if (all.length) {
+      body.child(section("Review findings"));
+      if (all.length > open.length) {
+        body.child(div().id("dk-f-all").pb(4).text_size(11.5).text_color(t.dim).cursor_pointer()
+          .on_click((_e, cx) => { this.allFindings = !this.allFindings; cx.notify(); })
+          .child(this.allFindings ? "Show open only" : `Show ${all.length - open.length} fixed or wontfix`));
+      }
+      body.children(shown.map((f, i) =>
         h_flex().id(`dk-f-${i}`).gap(8).py(3).items_start()
-          .child(div().flex_none().w(56).text_size(11.5).text_color(f.level === "minor" ? t.dim : t.blocked).child(`F${f.id} ${f.level}`))
-          .child(div().flex_1().min_w(0).child(f.text))));
+          .child(div().flex_none().w(56).text_size(11.5).text_color(f.state !== "open" ? t.dim : f.level === "minor" ? t.dim : t.blocked).child(`F${f.id} ${f.level}`))
+          .child(v_flex().flex_1().min_w(0)
+            .child(div().child(f.state === "open" ? f.text : `[${f.state}] ${f.text}`))
+            .when(Boolean(f.evidence) && f.state !== "open", (el) => el.child(div().text_size(11.5).text_color(t.dim).child(f.evidence))))));
     }
     if (task.feedback?.length) {
       body.child(section("Sent back")).children(task.feedback.map((f, i) => div().id(`dk-fb-${i}`).py(2).child(`• ${f}`)));

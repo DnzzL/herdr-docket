@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/DnzzL/herdr-docket/internal/cli"
+	_ "modernc.org/sqlite"
 )
 
 // env is one docket invocation's environment: the database plus, for agent
@@ -430,5 +432,31 @@ func TestMessagesToAWorkerClearItsInputLineFirst(t *testing.T) {
 		if i < 0 || !strings.HasSuffix(log[:i], "keys t1 ctrl+u\n") {
 			t.Errorf("no ctrl+u right before %q:\n%s", what, log)
 		}
+	}
+}
+
+// A task stored before findings had ids and states, mid-review in round 2:
+// its reviewer runs under the old brief and must still get a verdict through.
+func TestAPreChangeTaskInRound2StillTakesAVerdict(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "verdict", "pass")
+	e.ok(nil, "reject", id, "again")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	// rewrite the stored task as the old version kept it: bare findings, no id/state
+	db, err := sql.Open("sqlite", e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	old := `[{"level":"blocker","text":"old r1","round":1},{"level":"minor","text":"old r2","round":2}]`
+	if _, err := db.Exec(`UPDATE tasks SET data = json_set(data, '$.findings', json(?)) WHERE id = ?`, old, id); err != nil {
+		t.Fatal(err)
+	}
+	e.ok(reviewer(id), "verdict", "pass") // not refused
+	tk := e.show(id)
+	if tk.State != "ready" || tk.Findings[0].State != "fixed" || tk.Findings[1].State != "open" || tk.Findings[1].ID != 2 {
+		t.Fatalf("got %+v", tk)
 	}
 }

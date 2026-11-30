@@ -80,6 +80,9 @@ func TestAutopilotWakesTheCaptainOnScheduleAndOnEvents(t *testing.T) {
 	if !strings.Contains(after, "send t1 Autopilot wake: FP-1 ready") || !strings.Contains(after, "Waiting on the person: FP-1 ready") {
 		t.Fatalf("event wake missing:\n%s", after)
 	}
+	if strings.Contains(after, "keys ") { // the captain's input line is where the person types
+		t.Fatalf("a wake cleared the captain's input line:\n%s", after)
+	}
 
 	e.ok(captain(realpath(t, e.repo)), "autopilot", "note", "FP-1 shipped; next: rate limits")
 	if p := e.pilot(); p.Progress != "FP-1 shipped; next: rate limits" {

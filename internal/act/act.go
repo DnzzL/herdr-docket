@@ -200,11 +200,9 @@ func (a Act) StartCaptain(ctx context.Context, repo, prefix, note string) (strin
 		a.Cfg.Captain, brief)
 }
 
-// Send types text into the terminal at addr and presses enter. A half-typed
-// draft in its input line is cleared first (ctrl+u), so it is never submitted
-// with the text. A failed clear is not an error: the send still goes.
+// Send types text into the terminal at addr and presses enter. It leaves the
+// input line alone: the captain's is where the person types.
 func (a Act) Send(ctx context.Context, addr, text string) error {
-	run(ctx, "", "hc", "keys", addr, "ctrl+u") //nolint:errcheck // best effort
 	_, err := run(ctx, "", "hc", "send", addr, text)
 	return err
 }
@@ -242,6 +240,9 @@ func (a Act) Tell(ctx context.Context, t task.Task, note string) (task.Task, err
 			return t, err
 		}
 		if alive {
+			// A worker's input line is nobody's: clear a half-typed draft (ctrl+u) so it
+			// is never submitted with the note. A failed clear still lets the note go.
+			run(ctx, "", "hc", "keys", t.Terminal, "ctrl+u") //nolint:errcheck // best effort
 			return t, a.Send(ctx, t.Terminal, note)
 		}
 	}
