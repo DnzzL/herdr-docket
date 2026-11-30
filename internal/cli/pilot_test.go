@@ -201,15 +201,28 @@ func TestCaptainIsPerSpace(t *testing.T) {
 	}
 }
 
-func TestCaptainFromBeforeSpacesIsAdoptedByTheFirstSpace(t *testing.T) {
+func TestCaptainFromBeforeSpacesGoesToTheSpaceItRunsIn(t *testing.T) {
 	e := newEnv(t)
 	old := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo)) // no space: as before
-	first := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-a"))
-	second := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-b"))
-	if first != old || second == old {
-		t.Fatalf("old %s, first space %s, second space %s", old, first, second)
+	// space B asks first, the panel says the old captain runs in A
+	b := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-b", "--claim", "sp-a"))
+	a := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-a"))
+	if a != old || b == old {
+		t.Fatalf("old %s, space A %s, space B %s", old, a, b)
 	}
 	if p := e.pilot(); p.Captain != old {
 		t.Fatalf("autopilot captain %s, want %s", p.Captain, old)
+	}
+}
+
+func TestCaptainNameFitsHcWithARealSpaceId(t *testing.T) {
+	e := newEnv(t)
+	e.ok(nil, "captain", "--repo", e.repo, "--space", "sp10a07b990b40bfdd15aa6dba1a495c16")
+	for _, l := range strings.Split(e.hcLog(), "\n") {
+		if _, rest, ok := strings.Cut(l, "--name "); ok {
+			if n := strings.Fields(rest)[0]; len(n) > 32 || strings.Trim(n, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+				t.Errorf("bad hc name %q", n)
+			}
+		}
 	}
 }

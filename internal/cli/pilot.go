@@ -28,14 +28,15 @@ func (c *cmd) captain(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("captain", flag.ContinueOnError)
 	repo := fs.String("repo", "", "")
 	space := fs.String("space", "", "")
-	if _, err := parse(fs, args, 0, "only --repo DIR and --space ID"); err != nil {
+	claim := fs.String("claim", "", "")
+	if _, err := parse(fs, args, 0, "only --repo DIR, --space ID and --claim ID"); err != nil {
 		return err
 	}
 	dir, err := c.repoRoot(ctx, *repo)
 	if err != nil {
 		return err
 	}
-	addr, err := c.ensureCaptain(ctx, dir, *space)
+	addr, err := c.ensureCaptain(ctx, dir, *space, *claim)
 	if err != nil {
 		return err
 	}
@@ -45,9 +46,9 @@ func (c *cmd) captain(ctx context.Context, args []string) error {
 
 // ensureCaptain returns the live captain of repo in herdr space, starting one
 // if none runs. Each space keeps its own; no space ("") is the repo's captain.
-// A captain from before spaces were recorded is adopted by the first space
-// that asks, while no other space has one.
-func (c *cmd) ensureCaptain(ctx context.Context, repo, space string) (string, error) {
+// claim names the space the captain from before spaces runs in (the panel
+// sees it): that space adopts it, if no space has it yet.
+func (c *cmd) ensureCaptain(ctx context.Context, repo, space, claim string) (string, error) {
 	a, err := c.actFor(repo)
 	if err != nil {
 		return "", err
@@ -58,10 +59,16 @@ func (c *cmd) ensureCaptain(ctx context.Context, repo, space string) (string, er
 	}
 	known := p.Captain
 	if space != "" {
-		known = p.Captains[space]
-		if known == "" && len(p.Captains) == 0 {
-			known = p.Captain
+		if claim != "" && p.Captain != "" && p.Captains[claim] == "" && !slices.Contains(mapValues(p.Captains), p.Captain) {
+			if err := c.recordCaptain(ctx, repo, claim, p.Captain, false); err != nil {
+				return "", err
+			}
+			if p.Captains == nil {
+				p.Captains = map[string]string{}
+			}
+			p.Captains[claim] = p.Captain
 		}
+		known = p.Captains[space]
 	}
 	if known != "" {
 		alive, err := a.Alive(ctx, known)
@@ -98,6 +105,14 @@ func (c *cmd) recordCaptain(ctx context.Context, repo, space, addr string, start
 		}
 		return x.PutPilot(repo, p)
 	})
+}
+
+func mapValues(m map[string]string) []string {
+	var v []string
+	for _, x := range m {
+		v = append(v, x)
+	}
+	return v
 }
 
 func (c *cmd) repoRoot(ctx context.Context, repo string) (string, error) {

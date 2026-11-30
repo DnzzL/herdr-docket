@@ -83,8 +83,9 @@ can't be a new dependency. Dependencies are tasks of the same repo.
 
 Or ask the captain. The panel's Captain button opens it as the space's first
 tab, named Captain, and starts it if none runs in that space; each space on a
-repo keeps its own captain. `docket captain [--space ID]` does the same from a
-shell and prints its terminal. The captain turns what you ask
+repo keeps its own captain. `docket captain` does the same from a shell and prints its terminal;
+the panel passes the space's id with `--space ID`, and without it you get
+the repo's first captain. The captain turns what you ask
 for into tasks and never writes code itself.
 
 What workers and reviewers call (docket sets `DOCKET_TASK` and `DOCKET_ROLE`

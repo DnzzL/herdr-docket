@@ -6,6 +6,7 @@ package act
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -201,9 +202,13 @@ func (a Act) StartCaptain(ctx context.Context, repo, space, prefix, note string)
 	if note != "" {
 		brief += "\n\n" + note
 	}
+	// hc names are 1-32 of a-z 0-9 and dashes: the space is a short hash.
 	name := "captain-" + strings.ToLower(prefix)
-	if s := task.Slug(space); s != "" {
-		name += "-" + s
+	if len(name) > 22 {
+		name = name[:22]
+	}
+	if space != "" {
+		name += fmt.Sprintf("-%x", sha1.Sum([]byte(space)))[:7]
 	}
 	return a.launch(ctx, repo, name, "captain",
 		[]string{"DOCKET_REPO=" + repo}, []string{"docket.repo=" + repo},
