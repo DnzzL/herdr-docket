@@ -452,8 +452,10 @@ func prText(t task.Task) (string, string) {
 // MergePR merges the task's pull request on GitHub, then removes the
 // worktree and both branches and brings the local base up to date. Only the merge itself can fail the accept.
 func (a Act) MergePR(ctx context.Context, t task.Task) error {
-	if _, err := run(ctx, t.Repo, "gh", "pr", "merge", t.PR, "--squash"); err != nil {
-		return err
+	if t.PRState != "merged" { // someone merged it already: only the cleanup is left
+		if _, err := run(ctx, t.Repo, "gh", "pr", "merge", t.PR, "--squash"); err != nil {
+			return err
+		}
 	}
 	git(ctx, t.Repo, "worktree", "remove", "--force", t.Worktree) //nolint:errcheck // cleanup
 	git(ctx, t.Repo, "branch", "-D", t.Branch)                    //nolint:errcheck

@@ -284,8 +284,9 @@ func (t Task) blocking() bool {
 	return false
 }
 
+// Accept also takes a running task whose pull request was merged elsewhere.
 func (t Task) Accept() (Task, error) {
-	if t.State != Ready {
+	if t.State != Ready && !(t.State == Running && t.PRState == "merged") {
 		return t, refuse(t, "accept")
 	}
 	return t.move(Done, "accepted"), nil

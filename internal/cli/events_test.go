@@ -259,4 +259,13 @@ func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
 		t.Fatalf("closed: %v", tk.NeedsYou)
 	}
 	e.wantState(id, "running")
+
+	// merged elsewhere: the person can accept the running task
+	os.WriteFile(filepath.Join(e.hc, "pr-state"), []byte("MERGED\n"), 0o644)
+	e.ok(nil, "tick")
+	e.ok(nil, "accept", id)
+	e.wantState(id, "done")
+	if strings.Contains(e.read("hc/gh.log"), "pr merge") {
+		t.Error("merged PR: gh pr merge must not run")
+	}
 }
