@@ -80,7 +80,7 @@ for them):
 
 ```bash
 docket status "writing the tests"            # worker: shown in the panel
-docket ready --proof .docket/proof.md        # worker: done, with its proof
+docket ready --proof .docket/proof.md        # worker: done; prints "FP-12 registered: review, round 1"
 docket finding major "cache never expires"   # reviewer: blocker | major | minor
 docket resolve F1 fixed "cache.go:12 sets a TTL"  # reviewer: an earlier round's finding
 docket verdict fail                          # reviewer: ends the review

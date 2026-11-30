@@ -458,5 +458,23 @@ func TestAPreChangeTaskInRound2StillTakesAVerdict(t *testing.T) {
 	tk := e.show(id)
 	if tk.State != "ready" || tk.Findings[0].State != "fixed" || tk.Findings[1].State != "open" || tk.Findings[1].ID != 2 {
 		t.Fatalf("got %+v", tk)
+
+func TestReadyConfirmsNewStateAndRound(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	if out := e.ok(worker(id), "ready", "--proof", e.proof()); out != id+" registered: review, round 1\n" {
+		t.Fatalf("ready printed %q", out)
+	}
+	e.ok(reviewer(id), "verdict", "pass")
+
+	// ready only applies to a running task: a second one fails loudly
+	out, errs, code := e.run(worker(id), "ready", "--proof", e.proof())
+	if code != 2 || out != "" || !strings.Contains(errs, "ready "+id+" while ready") {
+		t.Fatalf("ready on a ready task: exit %d, out %q, err %q", code, out, errs)
+	}
+
+	off := e.add("y", "--start", "auto", "--review", "off")
+	if out := e.ok(worker(off), "ready", "--proof", e.proof()); out != off+" registered: ready, round 0\n" {
+		t.Fatalf("ready without review printed %q", out)
 	}
 }

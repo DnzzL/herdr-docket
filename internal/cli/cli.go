@@ -59,7 +59,7 @@ const usage = `docket - tasks worked by coding agents in herdr
   --on MACHINE <command>   run the command on another herdr machine
 
   agents ($DOCKET_TASK, $DOCKET_ROLE):
-  status "<msg>" | ready --proof FILE.md            (worker)
+  status "<msg>" | ready --proof FILE.md            (worker; ready confirms the new state)
   finding blocker|major|minor "<text>" | verdict pass|fail   (reviewer)
   resolve F<n> open|fixed|wontfix "<evidence>"                (reviewer: earlier rounds' findings)
 `
@@ -587,8 +587,12 @@ func (c *cmd) ready(ctx context.Context, args []string) error {
 	if _, err := os.Stat(p); err != nil {
 		return fmt.Errorf("ready: proof %s: %v", *proof, err)
 	}
-	_, err = c.mutate(ctx, id, func(t task.Task) (task.Task, error) { return t.Finish(p) })
-	return err
+	t, err := c.mutate(ctx, id, func(t task.Task) (task.Task, error) { return t.Finish(p) })
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "%s registered: %s, round %d\n", t.ID, t.State, t.Round)
+	return nil
 }
 
 func (c *cmd) finding(ctx context.Context, args []string) error {
