@@ -1023,6 +1023,11 @@ func (c *cmd) acceptTask(ctx context.Context, t task.Task) error {
 	if err != nil {
 		return err
 	}
+	if t.State == task.Running { // merged elsewhere: never drop work that wasn't in the pull request
+		if why := a.Unpublished(ctx, t); why != "" {
+			return fmt.Errorf("%s not accepted, %s: nothing deleted. Tell the worker to open a new pull request, or cancel", t.ID, why)
+		}
+	}
 	moved := t.Review && t.BaseHead != "" && a.BaseHead(ctx, t) != t.BaseHead // since the reviewer's last round
 	merge := a.Merge
 	if t.PR != "" {

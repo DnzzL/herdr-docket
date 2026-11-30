@@ -617,7 +617,7 @@ export default class Docket extends View {
     const n = this.needs(task);
     const section = (title) => div().pt(14).pb(4).text_size(11.5).text_color(t.dim).child(title);
     const actions = h_flex().gap(6).flex_wrap();
-    if (task.state === "ready" || (task.state === "running" && task.pr_state === "merged")) {
+    if ((task.state === "ready" && task.pr_state !== "closed") || (task.state === "running" && task.pr_state === "merged")) {
       actions.child(this.button("dk-accept", "Accept", true, (_e, cx) => this.act(cx, m, ["accept", task.id]), t));
     }
     if (task.state === "todo" || task.state === "failed") {
@@ -641,7 +641,7 @@ export default class Docket extends View {
       .when(Boolean(task.pr), (el) => el.child(div().id("dk-pr").pt(6).text_color(t.accent).cursor_pointer()
         .on_click(() => exec("open", [task.pr]).catch(() => {})).child("Pull request ↗")))
       .when(Boolean(n), (el) => el.child(div().mt(8).px(9).py(6).rounded(7).bg(t.raised).text_color(n === "accept" ? t.foreground : t.blocked)
-        .child({ accept: "Ready: read the proof, then accept or send it back.", failed: `Failed: ${short(task.status)}`, reply: "The agent waits for your reply: open the conversation.", idle: "The worker stopped while the task runs: open the conversation.", closed: "Its pull request was closed: cancel the task." }[n])))
+        .child({ accept: task.state === "running" ? "Its pull request is merged: accept to finish, or open the conversation." : "Ready: read the proof, then accept or send it back.", failed: `Failed: ${short(task.status)}`, reply: "The agent waits for your reply: open the conversation.", idle: "The worker stopped while the task runs: open the conversation.", closed: "Its pull request was closed: cancel the task, or open the conversation." }[n])))
       .child(div().pt(10).child(actions))
       .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(short(this.message))));
 

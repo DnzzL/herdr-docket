@@ -260,9 +260,23 @@ func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
 	}
 	e.wantState(id, "running")
 
-	// merged elsewhere: the person can accept the running task
+	// merged elsewhere, but the worker committed after: accept refuses, deletes nothing
 	os.WriteFile(filepath.Join(e.hc, "pr-state"), []byte("MERGED\n"), 0o644)
 	e.ok(nil, "tick")
+	e.commit(tk.Worktree, "later.txt", "v2")
+	if _, _, code := e.run(nil, "accept", id); code == 0 {
+		t.Fatal("accept with unpublished commits: exit 0")
+	}
+	e.wantState(id, "running")
+	if _, err := os.Stat(filepath.Join(tk.Worktree, "later.txt")); err != nil {
+		t.Fatalf("commit lost: %v", err)
+	}
+	if e.git(e.repo, "branch", "--list", tk.Branch) == "" {
+		t.Fatal("branch deleted")
+	}
+
+	// nothing past the merged head: the person can accept the running task
+	e.git(tk.Worktree, "reset", "-q", "--hard", "HEAD~1")
 	e.ok(nil, "accept", id)
 	e.wantState(id, "done")
 	if strings.Contains(e.read("hc/gh.log"), "pr merge") {

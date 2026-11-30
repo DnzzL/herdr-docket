@@ -377,6 +377,22 @@ func (a Act) BaseHead(ctx context.Context, t task.Task) string {
 	return head
 }
 
+// Unpublished says why a running task's worktree can't be dropped: commits
+// past the last ready (the pull request's head) or uncommitted changes. "" when
+// everything it holds was published.
+func (a Act) Unpublished(ctx context.Context, t task.Task) string {
+	if t.Worktree == "" {
+		return ""
+	}
+	if st, err := git(ctx, t.Worktree, "status", "--porcelain"); err != nil || st != "" {
+		return "its worktree has uncommitted changes (or can't be read)"
+	}
+	if n := len(t.Heads); n > 0 && a.Head(ctx, t) != t.Heads[n-1] {
+		return "its branch has commits after the merged pull request"
+	}
+	return ""
+}
+
 // Discard removes a cancelled task's worktree, and its branch when nothing on
 // it is unmerged. Uncommitted work keeps the worktree: the error says where.
 func (a Act) Discard(ctx context.Context, t task.Task) error {
