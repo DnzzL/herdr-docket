@@ -649,12 +649,12 @@ export default class Docket extends View {
     const fold = (id, title, isOpen, toggle) => h_flex().id(id).pt(14).pb(4).gap(6).cursor_pointer().text_size(11.5).text_color(t.dim)
       .on_click((_e, cx) => { toggle(); cx.notify(); })
       .child(div().w(10).child(isOpen ? "⌄" : "›")).child(title);
-    const folds = (this.folds ??= {});
+    const folds = ((this.folds ??= {})[task.machine + ":" + task.id] ??= {});
     const flip = (k) => () => { folds[k] = !folds[k]; };
     const summary = [];
-    if (task.status && !n) summary.push(task.status);
-    if (all.length) summary.push(open.length ? `${open.length} open: ${levels.map(([l, c]) => `${c} ${l}`).join(", ")}` : "No open findings");
-    if (stat?.length) summary.push(`${stat.length} files · +${stat.reduce((x, f) => x + f.add, 0)} −${stat.reduce((x, f) => x + f.del, 0)}`);
+    if (task.status && !n) summary.push([task.status, t.foreground]);
+    if (all.length) summary.push([open.length ? `${open.length} open: ${levels.map(([l, c]) => `${c} ${l}`).join(", ")}` : "No open findings", hot.length ? t.blocked : t.foreground]);
+    if (stat?.length) summary.push([`${stat.length} files · +${stat.reduce((x, f) => x + f.add, 0)} −${stat.reduce((x, f) => x + f.del, 0)}`, t.foreground]);
 
     const body = v_flex().id("dk-detail").flex_1().min_h(0).overflow_y_scrollbar().px(14).pb(16)
       .child(h_flex().id("dk-back").pt(12).pb(6).gap(6).cursor_pointer().text_color(t.muted)
@@ -669,7 +669,7 @@ export default class Docket extends View {
       .child(div().pt(10).child(actions))
       .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(short(this.message))))
       .when(summary.length > 0, (el) => el.child(v_flex().id("dk-summary").pt(10).gap(2).text_size(12)
-        .children(summary.map((x, i) => div().text_color(i === 1 && hot.length ? t.blocked : t.foreground).child(x)))));
+        .children(summary.map(([x, c]) => div().text_color(c).child(x)))));
 
     if (task.proof) {
       body.child(section("Proof"))
@@ -715,7 +715,9 @@ export default class Docket extends View {
       const long = lines.length > 3;
       const all3 = Boolean(folds.asked);
       body.child(section("Asked"))
-        .child(TextView.markdown(`dk-prompt-${task.id}-${all3}`, long && !all3 ? lines.slice(0, 3).join("\n") + "\n…" : task.prompt).selectable(true));
+        .child(long && !all3
+          ? div().text_size(12).child(lines.slice(0, 3).join("\n") + "\n…")
+          : TextView.markdown(`dk-prompt-${task.id}`, task.prompt).selectable(true));
       if (long) body.child(div().id("dk-asked-all").pt(4).text_size(11.5).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => { folds.asked = !folds.asked; cx.notify(); }).child(all3 ? "Show less" : `Show all ${lines.length} lines`));
     }
