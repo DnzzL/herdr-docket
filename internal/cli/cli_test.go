@@ -458,6 +458,8 @@ func TestAPreChangeTaskInRound2StillTakesAVerdict(t *testing.T) {
 	tk := e.show(id)
 	if tk.State != "ready" || tk.Findings[0].State != "fixed" || tk.Findings[1].State != "open" || tk.Findings[1].ID != 2 {
 		t.Fatalf("got %+v", tk)
+	}
+}
 
 func TestReadyConfirmsNewStateAndRound(t *testing.T) {
 	e := newEnv(t)

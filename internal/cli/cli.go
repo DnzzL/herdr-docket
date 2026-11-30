@@ -47,12 +47,8 @@ const usage = `docket - tasks worked by coding agents in herdr
                 [--review on|off] [--after ID[,ID]] [--repo DIR]
   start <id> [--next]
   ls [--repo DIR | --all] [--state S] [--json]
-<<<<<<< HEAD
   show <id> [--all] [--json]                           findings: open ones, or --all
-=======
-  show <id> [--json]
   send <id> "<message>" [--reviewer]                   type into the task's worker (or reviewer) terminal
->>>>>>> 89c5407 (feat(cli): docket send écrit dans le terminal du worker ou du reviewer)
   accept <id> | reject <id> "<feedback>" | cancel <id>
   tick
   captain [--repo DIR]
@@ -947,25 +943,25 @@ func (c *cmd) show(ctx context.Context, args []string) error {
 		return err
 	}
 	var t task.Task
-	var all []task.Task
+	var tasks []task.Task
 	if err := c.st.Do(ctx, func(x *store.Tx) error {
 		if t, err = x.Get(pos[0]); err != nil {
 			return err
 		}
-		all, err = x.List(t.Repo)
+		tasks, err = x.List(t.Repo)
 		return err
 	}); err != nil {
 		return err
 	}
 	if *asJSON {
-		return json.NewEncoder(c.out).Encode(viewOf(t, all))
+		return json.NewEncoder(c.out).Encode(viewOf(t, tasks))
 	}
 	fmt.Fprintf(c.out, "%s  %s  %s\n", t.ID, t.State, t.Title)
 	if n := t.NeedsYou(); n != "" {
 		fmt.Fprintf(c.out, "needs you: %s\n", n)
 	}
-	if w := t.WaitingOn(all); len(w) > 0 {
-		text, cancelled := waitTextCancelled(w, all)
+	if w := t.WaitingOn(tasks); len(w) > 0 {
+		text, cancelled := waitTextCancelled(w, tasks)
 		if cancelled {
 			text += cancelledWayOut
 		}
