@@ -45,9 +45,10 @@ The worker's Markdown account of what changed and how it was checked. docket
 keeps a copy outside the worktree.
 
 **Needs you**:
-A task waiting on the person: ready (accept it), failed, or running with an
-idle worker (idle for `idle_after`). The panel shows ready tasks apart, in green: only failed and
-waiting tasks are red.
+A task waiting on the person, with its reason: `accept` (ready: green, good
+news), `failed` (red), `idle` (running, but its worker has stopped for
+`idle_after`: red), or `reply` (its agent waits for an answer: red, known to
+the panel from herdr, not to docket).
 
 **Tick**:
 Recovery: it fails tasks whose agent has ended and starts queued tasks in free

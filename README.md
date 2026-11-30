@@ -65,6 +65,7 @@ docket add "Cache the portal lists" --prompt "5 min TTL, with a test" --start au
 docket add "Use it in the portal" --start auto --after FP-12,FP-13   # starts once both are done
 docket ls                       # this repo's tasks, under a "repo DIR" line (--all: every repo)
                                 # outside git, with no tasks there: "no repo here: use --repo DIR or --all"
+                                # "[needs you: accept|failed|idle]" ends a line that waits on you
 docket show FP-12               # state, status, findings, proof
 docket accept FP-12             # merge into the base branch, remove the worktree
 docket reject FP-12 "also handle the empty list"
