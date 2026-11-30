@@ -103,35 +103,37 @@ func (t Task) OpenFindings() []Finding {
 }
 
 type Task struct {
-	ID       string    `json:"id"`
-	Repo     string    `json:"repo"`
-	Machine  string    `json:"machine"`
-	Title    string    `json:"title"`
-	Prompt   string    `json:"prompt"`
-	State    State     `json:"state"`
-	Start    Start     `json:"start"`
-	Agent    string    `json:"agent"`
-	Model    string    `json:"model"`
-	Effort   string    `json:"effort"`
-	Review   bool      `json:"review"`
-	Round    int       `json:"round"`  // reviews started so far
-	Rounds   int       `json:"rounds"` // fix rounds a review may ask for
-	MustFix  []Level   `json:"must_fix"`
-	Base     string    `json:"base"` // branch the work starts from and merges into
-	Branch   string    `json:"branch"`
-	PR       string    `json:"pr"` // its pull request URL, when the repo uses them
-	Worktree string    `json:"worktree"`
-	Terminal string    `json:"terminal"` // the worker's
-	Reviewer string    `json:"reviewer"` // the current reviewer's terminal
-	After    []string  `json:"after"`    // tasks that must be done before this one starts
-	Status   string    `json:"status"`
-	Proof    string    `json:"proof"`
-	Findings []Finding `json:"findings"`
-	Feedback []string  `json:"feedback"`
-	BaseHead string    `json:"base_head"` // the base's commit at the last ready: "moved since the review"
-	Heads    []string  `json:"heads"`     // the branch's commit at each ready: "since the last review"
-	Created  string    `json:"created"`
-	Updated  string    `json:"updated"`
+	ID        string    `json:"id"`
+	Repo      string    `json:"repo"`
+	Machine   string    `json:"machine"`
+	Title     string    `json:"title"`
+	Prompt    string    `json:"prompt"`
+	State     State     `json:"state"`
+	Start     Start     `json:"start"`
+	Agent     string    `json:"agent"`
+	Model     string    `json:"model"`
+	Effort    string    `json:"effort"`
+	Review    bool      `json:"review"`
+	Round     int       `json:"round"`  // reviews started so far
+	Rounds    int       `json:"rounds"` // fix rounds a review may ask for
+	MustFix   []Level   `json:"must_fix"`
+	Base      string    `json:"base"` // branch the work starts from and merges into
+	Branch    string    `json:"branch"`
+	PR        string    `json:"pr"` // its pull request URL, when the repo uses them
+	Worktree  string    `json:"worktree"`
+	Terminal  string    `json:"terminal"`   // the worker's
+	Reviewer  string    `json:"reviewer"`   // the current reviewer's terminal
+	After     []string  `json:"after"`      // tasks that must be done before this one starts
+	Status    string    `json:"status"`     // always about the current state: each move rewrites it
+	Idle      bool      `json:"idle"`       // running, but its worker has been idle for idle_after
+	IdleSince string    `json:"idle_since"` // when tick first saw the worker idle
+	Proof     string    `json:"proof"`
+	Findings  []Finding `json:"findings"`
+	Feedback  []string  `json:"feedback"`
+	BaseHead  string    `json:"base_head"` // the base's commit at the last ready: "moved since the review"
+	Heads     []string  `json:"heads"`     // the branch's commit at each ready: "since the last review"
+	Created   string    `json:"created"`
+	Updated   string    `json:"updated"`
 }
 
 // NeedsYou says why the person must act on the task, or "" when nothing waits
@@ -142,6 +144,10 @@ func (t Task) NeedsYou() string {
 		return "accept"
 	case Failed:
 		return "failed"
+	case Running:
+		if t.Idle {
+			return "idle"
+		}
 	}
 	return ""
 }
@@ -156,12 +162,19 @@ func refuse(t Task, what string) error {
 	return fmt.Errorf("%w: %s %s while %s", ErrTransition, what, t.ID, t.State)
 }
 
+// move puts t in state to with a status that says so: a worker's last words
+// never outlive the state they were about.
+func (t Task) move(to State, status string) Task {
+	t.State, t.Status, t.Idle, t.IdleSince = to, status, false, ""
+	return t
+}
+
 // Queue puts a todo task, or a failed one to retry, in the queue.
 func (t Task) Queue(next bool) (Task, error) {
 	if t.State != Todo && t.State != Failed {
 		return t, refuse(t, "start")
 	}
-	t.State, t.Status = Queued, "" // a failure's reason goes with it
+	t = t.move(Queued, "") // a failure's reason goes with it
 	if next {
 		t.Start = Next
 	} else {
@@ -174,15 +187,14 @@ func (t Task) Begin() (Task, error) {
 	if t.State != Queued {
 		return t, refuse(t, "begin")
 	}
-	t.State = Running
-	return t, nil
+	return t.move(Running, ""), nil
 }
 
 func (t Task) SetStatus(msg string) (Task, error) {
 	if t.State != Running {
 		return t, refuse(t, "status")
 	}
-	t.Status = msg
+	t.Status, t.Idle, t.IdleSince = msg, false, "" // it is working: it just spoke
 	return t, nil
 }
 
@@ -193,12 +205,10 @@ func (t Task) Finish(proof string) (Task, error) {
 	}
 	t.Proof = proof
 	if !t.Review {
-		t.State = Ready
-		return t, nil
+		return t.move(Ready, "ready to accept"), nil
 	}
-	t.State = Review
 	t.Round++
-	return t, nil
+	return t.move(Review, fmt.Sprintf("in review, round %d", t.Round)), nil
 }
 
 func (t Task) AddFinding(l Level, text string) (Task, error) {
@@ -249,11 +259,9 @@ func (t Task) Verdict(pass bool) (Task, error) {
 		return t, fmt.Errorf("verdict: mark %s fixed, wontfix or open first (resolve)", strings.Join(unchecked, ", "))
 	}
 	if !pass && t.Round <= t.Rounds && t.blocking() {
-		t.State = Running
-		return t, nil
+		return t.move(Running, fmt.Sprintf("fixing review round %d", t.Round)), nil
 	}
-	t.State = Ready
-	return t, nil
+	return t.move(Ready, "ready to accept"), nil
 }
 
 func (t Task) blocking() bool {
@@ -269,8 +277,7 @@ func (t Task) Accept() (Task, error) {
 	if t.State != Ready {
 		return t, refuse(t, "accept")
 	}
-	t.State = Done
-	return t, nil
+	return t.move(Done, "accepted"), nil
 }
 
 func (t Task) Reject(feedback string) (Task, error) {
@@ -278,8 +285,7 @@ func (t Task) Reject(feedback string) (Task, error) {
 		return t, refuse(t, "reject")
 	}
 	t.Feedback = append(t.Feedback, feedback)
-	t.State = Running
-	return t, nil
+	return t.move(Running, "sent back: "+feedback), nil
 }
 
 // Fail ends an active or queued task that cannot go on, saying why.
@@ -287,17 +293,14 @@ func (t Task) Fail(why string) (Task, error) {
 	if !t.Active() && t.State != Queued {
 		return t, refuse(t, "fail")
 	}
-	t.State = Failed
-	t.Status = why
-	return t, nil
+	return t.move(Failed, why), nil
 }
 
 func (t Task) Cancel() (Task, error) {
 	if t.State == Done || t.State == Cancelled {
 		return t, refuse(t, "cancel")
 	}
-	t.State = Cancelled
-	return t, nil
+	return t.move(Cancelled, "cancelled"), nil
 }
 
 // WaitingOn returns the ids of the tasks t must wait for: those listed in

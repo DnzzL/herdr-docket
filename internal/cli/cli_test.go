@@ -630,3 +630,33 @@ func TestReadyReportsTheStateAfterAnAutoMerge(t *testing.T) {
 		t.Fatalf("ready printed %q, want done (auto-merged)", out)
 	}
 }
+
+// The worker's last words must not outlive the state they were about.
+func TestStatusNeverContradictsTheState(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "status", "writing the tests")
+	for _, step := range []struct {
+		do    func()
+		state string
+		want  string
+	}{
+		{func() { e.ok(worker(id), "ready", "--proof", e.proof()) }, "review", "in review, round 1"},
+		{func() { e.ok(reviewer(id), "finding", "major", "x"); e.ok(reviewer(id), "verdict", "fail") }, "running", "fixing review round 1"},
+		{func() { e.ok(worker(id), "ready", "--proof", e.proof()) }, "review", "in review, round 2"},
+		{func() { e.ok(reviewer(id), "verdict", "pass") }, "ready", "ready to accept"},
+		{func() { e.ok(nil, "reject", id, "more") }, "running", "sent back: more"},
+		{func() { e.ok(worker(id), "ready", "--proof", e.proof()); e.ok(reviewer(id), "verdict", "pass") }, "ready", "ready to accept"},
+		{func() { e.ok(nil, "accept", id) }, "done", "accepted"},
+	} {
+		step.do()
+		if tk := e.show(id); tk.State != step.state || tk.Status != step.want {
+			t.Fatalf("got %s %q, want %s %q", tk.State, tk.Status, step.state, step.want)
+		}
+	}
+	id2 := e.add("y", "--start", "auto")
+	e.ok(nil, "cancel", id2)
+	if tk := e.show(id2); tk.Status != "cancelled" {
+		t.Fatalf("cancelled task status %q", tk.Status)
+	}
+}
