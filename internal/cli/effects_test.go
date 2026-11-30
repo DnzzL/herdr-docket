@@ -624,3 +624,41 @@ func TestAddBaseMustBeAnExistingBranch(t *testing.T) {
 		t.Errorf("code %d, stderr %q", code, errs)
 	}
 }
+
+func TestPRPushesAFeatureBaseThatIsNotOnOrigin(t *testing.T) {
+	e := newEnv(t)
+	e.config("pr = true\n")
+	e.gitRepo()
+	origin := filepath.Join(e.dir, "origin.git")
+	e.git(e.dir, "init", "-q", "--bare", origin)
+	e.git(e.repo, "remote", "add", "origin", origin)
+	e.git(e.repo, "push", "-q", "origin", "main")
+	e.git(e.repo, "branch", "feat/portal")
+
+	id := e.add("x", "--start", "auto", "--review", "off", "--base", "feat/portal")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "v1")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.wantState(id, "ready")
+	if got := e.git(origin, "rev-parse", "feat/portal"); got != e.git(e.repo, "rev-parse", "feat/portal") {
+		t.Errorf("feature base not pushed: %s", got)
+	}
+	if gh := e.read("hc/gh.log"); !strings.Contains(gh, "pr create --base feat/portal ") {
+		t.Errorf("gh calls:\n%s", gh)
+	}
+}
+
+func TestAcceptNamesABaseCheckedOutInAnotherWorktree(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.git(e.repo, "branch", "feat/portal")
+	e.git(e.repo, "worktree", "add", "-q", filepath.Join(e.dir, "mine"), "feat/portal")
+	id := e.add("x", "--start", "auto", "--review", "off", "--base", "feat/portal")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "v1")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	_, errs, code := e.run(nil, "accept", id)
+	if code == 0 || !strings.Contains(errs, "checked out in another worktree") {
+		t.Errorf("code %d, stderr %q", code, errs)
+	}
+}

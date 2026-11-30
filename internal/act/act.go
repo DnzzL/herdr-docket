@@ -403,6 +403,12 @@ func (a Act) Publish(ctx context.Context, t task.Task) (task.Task, error) {
 	if t.PR != "" {
 		return t, nil
 	}
+	// A feature branch used as base exists only locally until someone pushes it.
+	if _, err := git(ctx, t.Repo, "ls-remote", "--exit-code", "--heads", "origin", t.Base); err != nil {
+		if _, err := git(ctx, t.Repo, "push", "origin", t.Base); err != nil {
+			return t, fmt.Errorf("base %s is not on origin and could not be pushed: %w", t.Base, err)
+		}
+	}
 	title, body := prText(t)
 	out, err := run(ctx, t.Repo, "gh", "pr", "create", "--base", t.Base, "--head", t.Branch,
 		"--title", title, "--body-file", body)
@@ -566,7 +572,10 @@ func (a Act) fastForward(ctx context.Context, t task.Task, tip string) error {
 			}
 			return err
 		}
-	} else if _, err := git(ctx, t.Repo, "fetch", ".", tip+":refs/heads/"+t.Base); err != nil {
+	} else if out, err := git(ctx, t.Repo, "fetch", ".", tip+":refs/heads/"+t.Base); err != nil {
+		if strings.Contains(out+err.Error(), "checked out") {
+			return fmt.Errorf("%s is checked out in another worktree: switch that worktree away from it, then accept again", t.Base)
+		}
 		if _, aerr := git(ctx, t.Repo, "merge-base", "--is-ancestor", t.Base, tip); aerr != nil {
 			return errStale
 		}

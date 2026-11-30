@@ -85,6 +85,9 @@ can't be a new dependency. Dependencies are tasks of the same repo.
 `--base BRANCH` makes a task start from a local branch other than the one
 checked out, and `accept` (and its rebase) merge into it. Use it with `--after`
 to stack tasks on a shared feature branch; merging that branch is up to you.
+With `pr = true`, docket pushes the base to origin if it isn't there yet. Without
+`pr`, accept can't move a base that is checked out in another worktree: it
+says so, and you switch that worktree away first.
 The captain proposes both up front when 2+ tasks touch the same code or an
 order is imposed, and asks you before it stacks.
 
