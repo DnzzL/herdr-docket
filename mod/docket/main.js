@@ -125,7 +125,7 @@ export default class Docket extends View {
   // exists. docket starts the captain when none runs.
   openCaptain(cx, p) {
     cx.spawn(async (cx) => {
-      const r = await docket(["captain", "--repo", p.repo], { on: p.machine || null, timeout: 60000 })
+      const r = await docket(["captain", "--repo", p.repo, "--space", this.space()?.id ?? ""], { on: p.machine || null, timeout: 60000 })
         .catch((e) => ({ code: 1, stderr: String(e) }));
       if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
       const term = p.machine ? `${p.machine}/${r.stdout.trim()}` : r.stdout.trim();

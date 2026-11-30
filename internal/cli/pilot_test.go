@@ -179,3 +179,37 @@ func realpath(t *testing.T, p string) string {
 	}
 	return r
 }
+
+func TestCaptainIsPerSpace(t *testing.T) {
+	e := newEnv(t)
+	cap := func(space string) string {
+		return strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", space))
+	}
+	a, b := cap("sp-a"), cap("sp-b")
+	if a == b {
+		t.Fatalf("two spaces share captain %s", a)
+	}
+	if cap("sp-a") != a || cap("sp-b") != b {
+		t.Fatalf("a space got another captain on the second call")
+	}
+	os.WriteFile(filepath.Join(e.hc, "dead-"+a), nil, 0o644)
+	if again := cap("sp-a"); again == a || again == b {
+		t.Fatalf("dead captain %s: got %s, want a new one", a, again)
+	}
+	if cap("sp-b") != b {
+		t.Fatalf("restarting sp-a disturbed sp-b")
+	}
+}
+
+func TestCaptainFromBeforeSpacesIsAdoptedByTheFirstSpace(t *testing.T) {
+	e := newEnv(t)
+	old := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo)) // no space: as before
+	first := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-a"))
+	second := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-b"))
+	if first != old || second == old {
+		t.Fatalf("old %s, first space %s, second space %s", old, first, second)
+	}
+	if p := e.pilot(); p.Captain != old {
+		t.Fatalf("autopilot captain %s, want %s", p.Captain, old)
+	}
+}

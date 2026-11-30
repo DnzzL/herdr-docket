@@ -27,14 +27,15 @@ type pilotView struct {
 func (c *cmd) captain(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("captain", flag.ContinueOnError)
 	repo := fs.String("repo", "", "")
-	if _, err := parse(fs, args, 0, "only --repo DIR"); err != nil {
+	space := fs.String("space", "", "")
+	if _, err := parse(fs, args, 0, "only --repo DIR and --space ID"); err != nil {
 		return err
 	}
 	dir, err := c.repoRoot(ctx, *repo)
 	if err != nil {
 		return err
 	}
-	addr, err := c.ensureCaptain(ctx, dir)
+	addr, err := c.ensureCaptain(ctx, dir, *space)
 	if err != nil {
 		return err
 	}
@@ -42,8 +43,11 @@ func (c *cmd) captain(ctx context.Context, args []string) error {
 	return nil
 }
 
-// ensureCaptain returns the repo's live captain, starting one if none runs.
-func (c *cmd) ensureCaptain(ctx context.Context, repo string) (string, error) {
+// ensureCaptain returns the live captain of repo in herdr space, starting one
+// if none runs. Each space keeps its own; no space ("") is the repo's captain.
+// A captain from before spaces were recorded is adopted by the first space
+// that asks, while no other space has one.
+func (c *cmd) ensureCaptain(ctx context.Context, repo, space string) (string, error) {
 	a, err := c.actFor(repo)
 	if err != nil {
 		return "", err
@@ -52,25 +56,46 @@ func (c *cmd) ensureCaptain(ctx context.Context, repo string) (string, error) {
 	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { p, err = x.Pilot(repo); return err }); err != nil {
 		return "", err
 	}
-	if p.Captain != "" {
-		alive, err := a.Alive(ctx, p.Captain)
+	known := p.Captain
+	if space != "" {
+		known = p.Captains[space]
+		if known == "" && len(p.Captains) == 0 {
+			known = p.Captain
+		}
+	}
+	if known != "" {
+		alive, err := a.Alive(ctx, known)
 		if err != nil {
 			return "", err
 		}
 		if alive {
-			return p.Captain, nil
+			return known, c.recordCaptain(ctx, repo, space, known, false)
 		}
 	}
-	addr, err := a.StartCaptain(ctx, repo, task.Prefix(filepath.Base(repo)), "")
+	addr, err := a.StartCaptain(ctx, repo, space, task.Prefix(filepath.Base(repo)), "")
 	if err != nil {
 		return "", err
 	}
-	return addr, c.st.Do(ctx, func(x *store.Tx) error {
+	return addr, c.recordCaptain(ctx, repo, space, addr, true)
+}
+
+// recordCaptain remembers addr as the captain of space, and as the repo's own
+// (the one autopilot wakes) when that is empty or, with no space, replaced.
+func (c *cmd) recordCaptain(ctx context.Context, repo, space, addr string, started bool) error {
+	return c.st.Do(ctx, func(x *store.Tx) error {
 		p, err := x.Pilot(repo)
 		if err != nil {
 			return err
 		}
-		p.Captain = addr
+		if space != "" {
+			if p.Captains == nil {
+				p.Captains = map[string]string{}
+			}
+			p.Captains[space] = addr
+		}
+		if p.Captain == "" || (space == "" && started) {
+			p.Captain = addr
+		}
 		return x.PutPilot(repo, p)
 	})
 }
@@ -282,7 +307,7 @@ func (c *cmd) wake(ctx context.Context, repo string, p task.Pilot) error {
 			return err
 		}
 	default:
-		if captain, err = a.StartCaptain(ctx, repo, task.Prefix(filepath.Base(repo)), note); err != nil {
+		if captain, err = a.StartCaptain(ctx, repo, "", task.Prefix(filepath.Base(repo)), note); err != nil {
 			return err
 		}
 	}

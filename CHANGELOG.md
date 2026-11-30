@@ -4,6 +4,10 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
+- One captain per space: a second space on the same repo gets its own captain
+  instead of the first space's. An existing captain goes to the first space
+  that opens one.
+
 - `accept.check`: a per-repo command run on a clean checkout of the rebased
   tip before accept merges, limited by `accept.check_timeout` (10m). A failure
   blocks the merge and goes back to the worker.

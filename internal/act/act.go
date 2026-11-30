@@ -194,13 +194,18 @@ func (a Act) launchFor(ctx context.Context, t task.Task, role, name string, who 
 		[]string{"docket.task=" + t.ID}, who, brief)
 }
 
-// StartCaptain starts repo's captain with its brief, then note if any.
-func (a Act) StartCaptain(ctx context.Context, repo, prefix, note string) (string, error) {
+// StartCaptain starts repo's captain for herdr space ("" : none) with its
+// brief, then note if any.
+func (a Act) StartCaptain(ctx context.Context, repo, space, prefix, note string) (string, error) {
 	brief := captainBrief(a.Docket)
 	if note != "" {
 		brief += "\n\n" + note
 	}
-	return a.launch(ctx, repo, "captain-"+strings.ToLower(prefix), "captain",
+	name := "captain-" + strings.ToLower(prefix)
+	if s := task.Slug(space); s != "" {
+		name += "-" + s
+	}
+	return a.launch(ctx, repo, name, "captain",
 		[]string{"DOCKET_REPO=" + repo}, []string{"docket.repo=" + repo},
 		a.Cfg.Captain, brief)
 }

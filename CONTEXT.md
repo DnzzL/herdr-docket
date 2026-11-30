@@ -21,8 +21,8 @@ The worker's own line on what it is doing now (`docket status`). Display only.
 What a new task does: manual (stays todo), next (queued ahead), auto (queued).
 
 **Captain**:
-The agent that turns a person's requests into tasks for one repo. It never
-writes code.
+The agent that turns a person's requests into tasks for one repo, in one herdr
+space: each space on a repo has its own. It never writes code.
 
 **Worker**:
 The agent working one task in its worktree. It reports with `status` and

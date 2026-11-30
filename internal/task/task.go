@@ -369,13 +369,15 @@ func Prefix(folder string) string {
 
 // Pilot is one repo's autopilot and captain.
 type Pilot struct {
-	On        bool     `json:"on"`
-	Every     string   `json:"every"` // "" : the config's
-	Direction string   `json:"direction"`
-	Captain   string   `json:"captain"` // the captain's terminal
-	Pending   []string `json:"pending"` // why it should wake, not yet delivered
-	LastWake  string   `json:"last_wake"`
-	Progress  string   `json:"progress"` // the captain's own note
+	On        bool   `json:"on"`
+	Every     string `json:"every"` // "" : the config's
+	Direction string `json:"direction"`
+	Captain   string `json:"captain"` // the captain autopilot wakes: its terminal
+	// Captains is the captain each herdr space opened, by space id.
+	Captains map[string]string `json:"captains,omitempty"`
+	Pending  []string          `json:"pending"` // why it should wake, not yet delivered
+	LastWake string            `json:"last_wake"`
+	Progress string            `json:"progress"` // the captain's own note
 }
 
 // Slug is title in lower-case words joined by dashes, at most 40 characters.
