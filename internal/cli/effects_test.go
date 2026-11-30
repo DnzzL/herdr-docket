@@ -662,3 +662,37 @@ func TestAcceptNamesABaseCheckedOutInAnotherWorktree(t *testing.T) {
 		t.Errorf("code %d, stderr %q", code, errs)
 	}
 }
+
+func TestPRMergeBringsTheLocalFeatureBaseUpToDate(t *testing.T) {
+	e := newEnv(t)
+	e.config("pr = true\n")
+	e.gitRepo()
+	origin := filepath.Join(e.dir, "origin.git")
+	e.git(e.dir, "init", "-q", "--bare", origin)
+	e.git(e.repo, "remote", "add", "origin", origin)
+	e.git(e.repo, "push", "-q", "origin", "main")
+	e.git(e.repo, "branch", "feat/portal")
+	e.git(e.repo, "push", "-q", "origin", "feat/portal")
+
+	id := e.add("one", "--start", "auto", "--review", "off", "--base", "feat/portal")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "one.txt", "1")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+
+	// what GitHub does on "pr merge --squash": the work lands on origin's base
+	merge := fmt.Sprintf("set -e; d=$(mktemp -d); git clone -q -b feat/portal %s $d; cd $d; git merge -q --squash origin/%s; "+
+		"GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git commit -q -m squash; git push -q origin feat/portal\n", origin, tk.Branch)
+	if err := os.WriteFile(filepath.Join(e.hc, "on-merge"), []byte(merge), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.ok(nil, "accept", id)
+	e.wantState(id, "done")
+	if got := e.git(e.repo, "show", "feat/portal:one.txt"); got != "1" {
+		t.Errorf("local feat/portal lacks task one's merge: %q", got)
+	}
+	// the next task of the stack starts from it
+	id2 := e.add("two", "--start", "auto", "--review", "off", "--base", "feat/portal")
+	if got := e.git(e.show(id2).Worktree, "show", "HEAD:one.txt"); got != "1" {
+		t.Errorf("task two's worktree lacks one.txt: %q", got)
+	}
+}

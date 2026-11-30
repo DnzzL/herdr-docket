@@ -440,8 +440,7 @@ func prText(t task.Task) (string, string) {
 }
 
 // MergePR merges the task's pull request on GitHub, then removes the
-// worktree and both branches and brings the base checkout up to date when it
-// is the one checked out. Only the merge itself can fail the accept.
+// worktree and both branches and brings the local base up to date. Only the merge itself can fail the accept.
 func (a Act) MergePR(ctx context.Context, t task.Task) error {
 	if _, err := run(ctx, t.Repo, "gh", "pr", "merge", t.PR, "--squash"); err != nil {
 		return err
@@ -451,6 +450,9 @@ func (a Act) MergePR(ctx context.Context, t task.Task) error {
 	git(ctx, t.Repo, "push", "origin", "--delete", t.Branch)      //nolint:errcheck
 	if head, err := git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD"); err == nil && head == t.Base {
 		git(ctx, t.Repo, "pull", "--ff-only", "origin", t.Base) //nolint:errcheck // a dirty checkout stays as is
+	} else {
+		// the next task of a stack branches from the local base: it must hold this merge
+		git(ctx, t.Repo, "fetch", "origin", t.Base+":refs/heads/"+t.Base) //nolint:errcheck // fast-forward only; kept as is if checked out elsewhere
 	}
 	return nil
 }

@@ -50,10 +50,12 @@ esac
 `
 
 // fakeGH stands in for the GitHub CLI: it logs each call and answers
-// "pr create" with a pull request URL.
+// "pr create" with a pull request URL. "pr merge" runs $FAKEHC/on-merge if a
+// test wrote one: the merge GitHub would do.
 const fakeGH = `#!/bin/sh
 printf '%s\n' "$*" >> "$FAKEHC/gh.log"
 [ "$1 $2" = "pr create" ] && echo "https://github.com/acme/portal/pull/7"
+[ "$1 $2" = "pr merge" ] && [ -e "$FAKEHC/on-merge" ] && sh "$FAKEHC/on-merge"
 if [ "$1 $2" = "pr checks" ]; then cat "$FAKEHC/checks" 2>/dev/null || echo '[]'; fi
 exit 0
 `
