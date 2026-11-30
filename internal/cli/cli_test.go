@@ -497,3 +497,37 @@ func TestLsNamesTheRepoAndHintsOutsideOne(t *testing.T) {
 		t.Fatalf("ls --all: %q", out)
 	}
 }
+
+func TestSendTypesIntoWorkerOrReviewerAndRefusesFinished(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	wterm := e.show(id).Terminal
+	if out := e.ok(nil, "send", id, "use the v2 endpoint"); out != "sent to "+id+"'s worker ("+wterm+")\n" {
+		t.Fatalf("send printed %q", out)
+	}
+	if want := "send " + wterm + " use the v2 endpoint\n"; !strings.Contains(e.hcLog(), want) {
+		t.Fatalf("hc log lacks %q:\n%s", want, e.hcLog())
+	}
+
+	if _, errs, code := e.run(nil, "send", id, "hi", "--reviewer"); code == 0 || !strings.Contains(errs, "no reviewer terminal") {
+		t.Fatalf("--reviewer before review: exit %d, %q", code, errs)
+	}
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	rev := e.show(id).Reviewer
+	e.ok(nil, "send", id, "check the cache", "--reviewer")
+	if !strings.Contains(e.hcLog(), "send "+rev+" check the cache\n") {
+		t.Fatalf("reviewer got nothing:\n%s", e.hcLog())
+	}
+
+	os.WriteFile(filepath.Join(e.hc, "dead-"+wterm), nil, 0o644)
+	before := e.hcLog()
+	if _, errs, code := e.run(nil, "send", id, "hello?"); code == 0 || !strings.Contains(errs, "terminal "+wterm+" is finished") {
+		t.Fatalf("send to a finished terminal: exit %d, %q", code, errs)
+	}
+	if strings.Contains(strings.TrimPrefix(e.hcLog(), before), "send ") {
+		t.Fatal("typed into a finished terminal")
+	}
+	if _, _, code := e.run(nil, "send", "FP-99", "hi"); code == 0 {
+		t.Fatal("send to an unknown task succeeded")
+	}
+}

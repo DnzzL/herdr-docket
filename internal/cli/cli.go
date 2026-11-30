@@ -47,7 +47,12 @@ const usage = `docket - tasks worked by coding agents in herdr
                 [--review on|off] [--repo DIR]
   start <id> [--next]
   ls [--repo DIR | --all] [--state S] [--json]
+<<<<<<< HEAD
   show <id> [--all] [--json]                           findings: open ones, or --all
+=======
+  show <id> [--json]
+  send <id> "<message>" [--reviewer]                   type into the task's worker (or reviewer) terminal
+>>>>>>> 89c5407 (feat(cli): docket send écrit dans le terminal du worker ou du reviewer)
   accept <id> | reject <id> "<feedback>" | cancel <id>
   tick
   captain [--repo DIR]
@@ -182,6 +187,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.resolve(ctx, rest)
 	case "verdict":
 		return c.verdict(ctx, rest)
+	case "send":
+		return c.send(ctx, rest)
 	case "accept":
 		return c.accept(ctx, rest)
 	case "reject":
@@ -525,6 +532,41 @@ func (c *cmd) start(ctx context.Context, args []string) error {
 	}
 	_, err = c.mutate(ctx, pos[0], func(t task.Task) (task.Task, error) { return t.Queue(*next) })
 	return err
+}
+
+// send types a message into a task's worker terminal, or its reviewer's.
+func (c *cmd) send(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("send", flag.ContinueOnError)
+	toReviewer := fs.Bool("reviewer", false, "")
+	pos, err := parse(fs, args, 2, `<id> "<message>"`)
+	if err != nil {
+		return err
+	}
+	var t task.Task
+	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { t, err = x.Get(pos[0]); return err }); err != nil {
+		return err
+	}
+	who, addr := "worker", t.Terminal
+	if *toReviewer {
+		who, addr = "reviewer", t.Reviewer
+	}
+	if addr == "" {
+		return fmt.Errorf("%s has no %s terminal (state %s)", t.ID, who, t.State)
+	}
+	a, err := c.actFor(t.Repo)
+	if err != nil {
+		return err
+	}
+	if alive, err := a.Alive(ctx, addr); err != nil {
+		return err
+	} else if !alive {
+		return fmt.Errorf("%s's %s terminal %s is finished", t.ID, who, addr)
+	}
+	if err := a.Send(ctx, addr, pos[1]); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "sent to %s's %s (%s)\n", t.ID, who, addr)
+	return nil
 }
 
 func (c *cmd) byID(ctx context.Context, args []string, name string, change func(task.Task) (task.Task, error)) error {
