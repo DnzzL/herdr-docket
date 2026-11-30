@@ -127,7 +127,8 @@ type Task struct {
 	Proof    string    `json:"proof"`
 	Findings []Finding `json:"findings"`
 	Feedback []string  `json:"feedback"`
-	Heads    []string  `json:"heads"` // the branch's commit at each ready: "since the last review"
+	BaseHead string    `json:"base_head"` // the base's commit at the last ready: "moved since the review"
+	Heads    []string  `json:"heads"`     // the branch's commit at each ready: "since the last review"
 	Created  string    `json:"created"`
 	Updated  string    `json:"updated"`
 }

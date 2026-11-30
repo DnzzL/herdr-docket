@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func (e *env) git(dir string, args ...string) string {
@@ -182,10 +183,63 @@ func TestAcceptRunsTheCheckOnTheRebasedTipAndMerges(t *testing.T) {
 	tk := e.readyWith("feature.txt", "done")
 	e.commit(e.repo, "other.txt", "someone else")
 	out := e.ok(nil, "accept", tk.ID)
-	if !strings.Contains(out, "moved on since the last review") {
-		t.Errorf("rebase not said: %q", out)
+	if strings.Contains(out, "moved on") {
+		t.Errorf("review is off, nothing was reviewed: %q", out)
 	}
 	e.wantState(tk.ID, "done") // the check saw both files: it ran after the rebase
+}
+
+func TestAcceptSaysWhenTheBaseMovedSinceTheReview(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto") // review on
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.ok(reviewer(id), "verdict", "pass")
+	e.wantState(id, "ready")
+	if out := e.ok(nil, "accept", id); strings.Contains(out, "moved on") {
+		t.Errorf("base did not move: %q", out)
+	}
+
+	id = e.add("y", "--start", "auto")
+	tk = e.show(id)
+	e.commit(tk.Worktree, "feature2.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.ok(reviewer(id), "verdict", "pass")
+	e.commit(e.repo, "other.txt", "someone else")
+	if out := e.ok(nil, "accept", id); !strings.Contains(out, "main moved on since the last review") {
+		t.Errorf("not said: %q", out)
+	}
+}
+
+func TestAcceptCheckIgnoresUncommittedAndUntrackedFiles(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.ok(nil, "settings", "set", "accept.check", "test -f feature.txt", "--repo", e.repo)
+	tk := e.readyWith("other.txt", "committed")
+	if err := os.WriteFile(filepath.Join(tk.Worktree, "feature.txt"), []byte("forgot git add"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.ok(nil, "accept", tk.ID)
+	e.wantState(tk.ID, "running")
+	if _, err := os.Stat(filepath.Join(e.repo, "other.txt")); err == nil {
+		t.Errorf("merged despite the check failing")
+	}
+}
+
+func TestAcceptCheckTimesOut(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.ok(nil, "settings", "set", "accept.check", "sleep 30", "--repo", e.repo)
+	e.ok(nil, "settings", "set", "accept.check_timeout", "1s", "--repo", e.repo)
+	tk := e.readyWith("feature.txt", "done")
+	start := time.Now()
+	out := e.ok(nil, "accept", tk.ID)
+	if time.Since(start) > 15*time.Second || !strings.Contains(out, "timed out") {
+		t.Errorf("took %s: %q", time.Since(start), out)
+	}
+	e.wantState(tk.ID, "running")
 }
 
 func TestAcceptBlocksOnAFailingCheckAndSendsItToTheWorker(t *testing.T) {

@@ -352,6 +352,7 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 		if head := a.Head(ctx, t); head != "" {
 			t.Heads = append(t.Heads, head)
 		}
+		t.BaseHead = a.BaseHead(ctx, t)
 		if t, err = a.Publish(ctx, t); err != nil {
 			return t, err
 		}
@@ -410,7 +411,7 @@ func (c *cmd) save(ctx context.Context, done task.Task, actErr error) ([]change,
 			return err
 		}
 		t.Terminal, t.Reviewer, t.Proof = done.Terminal, done.Reviewer, done.Proof
-		t.Worktree, t.Branch, t.Base, t.PR, t.Heads = done.Worktree, done.Branch, done.Base, done.PR, done.Heads
+		t.Worktree, t.Branch, t.Base, t.PR, t.Heads, t.BaseHead = done.Worktree, done.Branch, done.Base, done.PR, done.Heads, done.BaseHead
 		old := t
 		if actErr != nil {
 			if f, ferr := t.Fail(actErr.Error()); ferr == nil {
@@ -728,15 +729,15 @@ func (c *cmd) acceptTask(ctx context.Context, t task.Task) error {
 	if err != nil {
 		return err
 	}
-	var rebased bool
-	merge := func(ctx context.Context, t task.Task) (err error) { rebased, err = a.Merge(ctx, t); return err }
+	moved := t.Review && t.BaseHead != "" && a.BaseHead(ctx, t) != t.BaseHead // since the reviewer's last round
+	merge := a.Merge
 	if t.PR != "" {
 		merge = a.MergePR
 	}
 	var ce *act.CheckError
 	err = merge(ctx, t)
-	if rebased {
-		fmt.Fprintf(c.out, "%s: %s moved on since the last review: rebased onto it\n", t.ID, t.Base)
+	if moved {
+		fmt.Fprintf(c.out, "%s: %s moved on since the last review\n", t.ID, t.Base)
 	}
 	if errors.As(err, &ce) {
 		why := fmt.Sprintf("The check `%s` failed on your branch rebased on %s. Fix it, then say ready again.\n\n%s", ce.Cmd, t.Base, ce.Tail)

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/DnzzL/herdr-docket/internal/config"
 	"github.com/DnzzL/herdr-docket/internal/task"
@@ -338,6 +339,12 @@ func (a Act) Head(ctx context.Context, t task.Task) string {
 	return head
 }
 
+// BaseHead is the commit the task's base branch is at.
+func (a Act) BaseHead(ctx context.Context, t task.Task) string {
+	head, _ := git(ctx, t.Repo, "rev-parse", t.Base)
+	return head
+}
+
 // Discard removes a cancelled task's worktree, and its branch when nothing on
 // it is unmerged. Uncommitted work keeps the worktree: the error says where.
 func (a Act) Discard(ctx context.Context, t task.Task) error {
@@ -422,14 +429,33 @@ type CheckError struct {
 
 func (e *CheckError) Error() string { return "accept.check failed: " + e.Cmd + "\n" + e.Tail }
 
-// runCheck runs the repo's accept.check in the task's worktree.
+// runCheck runs the repo's accept.check on a clean checkout of the task's
+// committed tip, so uncommitted or untracked files can't make it pass. It
+// gives up after accept.check_timeout.
 func (a Act) runCheck(ctx context.Context, t task.Task) error {
 	cmdline := strings.TrimSpace(a.Cfg.Accept.Check)
 	if cmdline == "" {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
-	cmd.Dir = t.Worktree
+	tmp, err := os.MkdirTemp("", "docket-check-")
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(tmp, "tip")
+	defer os.RemoveAll(tmp)
+	if _, err := git(ctx, t.Repo, "worktree", "add", "--detach", dir, t.Branch); err != nil {
+		return err
+	}
+	defer git(context.WithoutCancel(ctx), t.Repo, "worktree", "remove", "--force", dir) //nolint:errcheck // tmp is removed anyway
+	limit, _ := time.ParseDuration(a.Cfg.Accept.CheckTimeout)
+	if limit <= 0 {
+		limit = 10 * time.Minute
+	}
+	cctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	cmd := exec.CommandContext(cctx, "sh", "-c", cmdline)
+	cmd.Dir = dir
+	cmd.WaitDelay = 5 * time.Second // a child holding the pipes open can't hang us
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
@@ -438,30 +464,32 @@ func (a Act) runCheck(ctx context.Context, t task.Task) error {
 	if len(lines) > 30 {
 		lines = lines[len(lines)-30:]
 	}
+	if cctx.Err() != nil {
+		lines = append(lines, "(timed out after "+limit.String()+")")
+	}
 	return &CheckError{Cmd: cmdline, Tail: strings.Join(lines, "\n")}
 }
 
 // Merge brings the base branch to the task's work, then removes the worktree
 // and the merged branch. A base that moved on gets the work replayed on it
-// (rebase), and rebased reports it. The repo's accept.check then runs on the
-// tip, and a failure stops the merge (*CheckError). A base checked out moves
+// (rebase). The repo's accept.check then runs on the
+// committed tip, and a failure stops the merge (*CheckError). A base checked out moves
 // in its checkout, one not checked out moves alone. It never touches
 // uncommitted changes: it names the ones in its way.
-func (a Act) Merge(ctx context.Context, t task.Task) (rebased bool, err error) {
+func (a Act) Merge(ctx context.Context, t task.Task) error {
 	if t.Branch == "" {
-		return false, nil // worked in place, nothing to merge
+		return nil // worked in place, nothing to merge
 	}
 	if _, err := git(ctx, t.Repo, "merge-base", "--is-ancestor", t.Base, t.Branch); err != nil {
 		if _, err := git(ctx, t.Worktree, "rebase", t.Base); err != nil {
 			git(ctx, t.Worktree, "rebase", "--abort") //nolint:errcheck // nothing to abort when it didn't start
-			return false, fmt.Errorf("%w %s", ErrConflict, t.Base)
+			return fmt.Errorf("%w %s", ErrConflict, t.Base)
 		}
-		rebased = true
 	}
 	if err := a.runCheck(ctx, t); err != nil {
-		return rebased, err
+		return err
 	}
-	return rebased, a.fastForward(ctx, t)
+	return a.fastForward(ctx, t)
 }
 
 func (a Act) fastForward(ctx context.Context, t task.Task) error {

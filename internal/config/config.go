@@ -49,7 +49,8 @@ type Task struct {
 
 // Accept is what accept does before it merges.
 type Accept struct {
-	Check string `toml:"check"` // shell command run on the rebased tip, in the task's worktree; none by default
+	Check        string `toml:"check"`         // shell command run on a clean checkout of the rebased tip; none by default
+	CheckTimeout string `toml:"check_timeout"` // a Go duration: how long the check may run
 }
 
 type Autopilot struct {
@@ -110,6 +111,7 @@ func Default() Config {
 		Worktrees:  "~/.herdr/worktrees",
 		Worker:     Role{Agent: "claude", Model: "sonnet", Effort: "medium"},
 		Merge:      "ask",
+		Accept:     Accept{CheckTimeout: "10m"},
 		Captain:    Role{Agent: "claude", Model: "sonnet", Effort: "low"},
 		Autopilot:  Autopilot{Every: "60m", Rules: Rules},
 		Review:     Review{On: true, Rounds: 1, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high"},
@@ -205,6 +207,9 @@ func (c Config) validate() error {
 	}
 	if d, err := time.ParseDuration(c.Autopilot.Every); err != nil || d <= 0 {
 		errs = append(errs, fmt.Errorf("autopilot.every: %q is not a duration like 60m", c.Autopilot.Every))
+	}
+	if d, err := time.ParseDuration(c.Accept.CheckTimeout); err != nil || d <= 0 {
+		errs = append(errs, fmt.Errorf("accept.check_timeout: %q is not a duration like 10m", c.Accept.CheckTimeout))
 	}
 	for _, e := range []string{c.Worker.Effort, c.Review.Effort, c.Captain.Effort} {
 		if e != "" && !slices.Contains(Efforts, e) {

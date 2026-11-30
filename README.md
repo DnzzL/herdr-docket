@@ -115,14 +115,21 @@ If the base moved on, docket replays the work on it first (a rebase); if that
 conflicts, the task goes back to its worker to rebase and resolve. A base that
 isn't checked out moves without touching your checkout. Uncommitted changes in
 your checkout are never touched: when the merge would overwrite some, accept
-names them and stops. When the base moved on, accept says so.
+names them and stops. If review is on and the base moved since the reviewer's
+last round, accept says so.
 
 To re-check the merged result, give the repo a command: `docket settings set
-accept.check "go test ./..." --repo DIR` (none by default). It runs in the
-task's worktree on the rebased tip, before the merge. A non-zero exit blocks
-the accept, prints the end of its output and sends it to the worker like a
-rejection. Tasks merged through a pull request (`pr = true`) skip it: rely on
-the pull request's own checks.
+accept.check "go test ./..." --repo DIR` (none by default). It runs on a clean
+checkout of the rebased, committed tip, before the merge: uncommitted and
+untracked files in the worktree are not there (so neither are `node_modules`
+or `.env`: have the command install what it needs). A non-zero exit, or more
+than `accept.check_timeout` (default `10m`), blocks the accept, prints the
+end of the output and sends it to the worker like a rejection.
+
+### Known gaps
+
+- With `pr = true` the merge happens on GitHub: `accept.check` doesn't run.
+  Rely on the pull request's own checks.
 
 ## Merge: ask, checks or auto
 
