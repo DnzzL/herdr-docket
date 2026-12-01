@@ -128,19 +128,21 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-// resolveRepo is the folder a captain runs in. A usable folder is itself; the
-// home directory (a space made from nothing) is not: the repo then comes from
-// the cwds of the space's terminals (hints), each mapped to its repo root, home
-// dropped. One root wins; with several, the focused terminal's (focus) if it is
-// one of them; otherwise an error says what to do. A folder outside git counts
-// as a root itself.
+// resolveRepo is the folder a captain runs in: the project is where the person
+// is, the space folder (dir) only a default. In order:
+//  1. the focused tab's terminal (focus), mapped to its repo root;
+//  2. else the space's other terminals (hints): one distinct root wins, several
+//     are refused, listed;
+//  3. else dir, if usable (not ~);
+//  4. else an error saying what to do.
+//
+// A root is a repo root (a worktree maps to its main repo), ~ dropped; a folder
+// outside git that is not ~ is a root itself. Callers with no terminals (a wake,
+// a pilot already keyed to a repo) pass none and get dir back.
 func (c *cmd) resolveRepo(ctx context.Context, dir string, hints []string, focus string) (string, error) {
 	home, _ := os.UserHomeDir()
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
-	}
-	if home == "" || dir != home {
-		return dir, nil
 	}
 	root := func(h string) string {
 		h, err := repoDir(h)
@@ -152,6 +154,11 @@ func (c *cmd) resolveRepo(ctx context.Context, dir string, hints []string, focus
 		}
 		return ""
 	}
+	if focus != "" {
+		if r := root(focus); r != "" {
+			return r, nil
+		}
+	}
 	var found []string
 	for _, h := range hints {
 		if r := root(h); r != "" && !slices.Contains(found, r) {
@@ -161,15 +168,12 @@ func (c *cmd) resolveRepo(ctx context.Context, dir string, hints []string, focus
 	switch {
 	case len(found) == 1:
 		return found[0], nil
-	case len(found) == 0:
-		return "", errors.New("this space's folder is ~, not a repo, and none of its terminals is in a project: cd into the project in a tab of this space, then retry")
+	case len(found) > 1:
+		return "", fmt.Errorf("this space's terminals are in several projects (%s): focus the tab of the one you want, then retry", strings.Join(found, ", "))
+	case dir != "" && dir != home:
+		return dir, nil
 	}
-	if focus != "" {
-		if r := root(focus); slices.Contains(found, r) {
-			return r, nil
-		}
-	}
-	return "", fmt.Errorf("this space's folder is ~ and its terminals are in several projects (%s): focus the tab of the one you want, then retry", strings.Join(found, ", "))
+	return "", errors.New("this space's folder is ~, not a repo, and none of its terminals is in a project: cd into the project in a tab of this space, then retry")
 }
 
 func (c *cmd) repoRoot(ctx context.Context, repo string) (string, error) {

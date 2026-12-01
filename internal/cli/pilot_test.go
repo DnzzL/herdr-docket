@@ -305,6 +305,33 @@ func TestCaptainInHomeResolvesFromTheSpacesTerminals(t *testing.T) {
 		t.Errorf("autopilot on from terminals: %s", got)
 	}
 
+	// the project is where the person is: the space folder is only a default
+	e.ok(nil, "captain", "--space", "sp-focus", "--repo", other, "--hint", other, "--hint", project, "--focus", project)
+	if cwd() != realpath(t, project) {
+		t.Errorf("focused tab in B, folder A: cwd %q, want %q", cwd(), realpath(t, project))
+	}
+	// focused terminal in ~, one other tab in B, folder A: B
+	e.ok(nil, "captain", "--space", "sp-home", "--repo", other, "--hint", home, "--hint", project, "--focus", home)
+	if cwd() != realpath(t, project) {
+		t.Errorf("focus in ~, other tab in B: cwd %q", cwd())
+	}
+	// a worktree of A maps to A
+	wt := filepath.Join(e.dir, "wt")
+	e.git(other, "worktree", "add", "-q", "-b", "wtb", wt)
+	e.ok(nil, "captain", "--space", "sp-wt", "--repo", other, "--focus", wt)
+	if cwd() != realpath(t, other) {
+		t.Errorf("worktree: cwd %q, want %q", cwd(), realpath(t, other))
+	}
+	// two roots, none focused: refused even with a usable folder
+	if _, errs, code := e.run(nil, "captain", "--repo", other, "--hint", project, "--hint", plain); code == 0 || !strings.Contains(errs, "several projects") {
+		t.Errorf("two roots with a folder: %d %q", code, errs)
+	}
+	// autopilot keys by the same resolution
+	e.ok(nil, "autopilot", "on", "--repo", other, "--hint", project, "--focus", project)
+	if got := e.ok(nil, "autopilot", "--repo", other, "--focus", project, "--json"); !strings.Contains(got, realpath(t, project)) {
+		t.Errorf("autopilot focus: %s", got)
+	}
+
 	// a usable folder is used as today: outside git, and a repo subfolder → root
 	e.ok(nil, "captain", "--space", "sp-plain", "--repo", e.repo)
 	if cwd() != realpath(t, e.repo) {

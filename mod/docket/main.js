@@ -405,8 +405,9 @@ export default class Docket extends View {
     return null; // cancelled
   }
 
-  // Where the space's terminals are, for a space whose folder is ~: docket
-  // resolves the project from them (--hint each cwd, --focus the focused tab's).
+  // Where the person is: docket picks the project from it, the space folder
+  // being only a default (--focus the focused tab's cwd, --hint each cwd of the
+  // space). The toggle and the captain use the resolved p.repo, so they agree.
   cwdArgs() {
     const sp = this.space();
     const tabs = new Set((sp?.tabs ?? []).map((t) => t.id));

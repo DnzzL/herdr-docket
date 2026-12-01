@@ -98,15 +98,16 @@ the panel passes the space's id with `--space ID`, and without it you get
 the repo's first captain. The captain turns what you ask
 for into tasks and never writes code itself.
 
-A captain never runs in your home directory. A space made from nothing has
-`~` as its folder; then the panel resolves the project from the space's own
-terminals: `docket captain` and `docket autopilot` take `--hint DIR` (the cwd of
-each terminal of the space) and `--focus DIR` (the focused tab's). Each cwd maps
-to its repo root, `~` dropped; a folder outside git counts as a root itself.
-One root wins; several → the focused tab's if it is one of them, else an error
-lists them; none → "cd into the project in a tab of this space, then retry".
-Nothing starts and no state is written on an error. A folder that is not `~`
-is used as is, git or not. A wake never starts a captain in `~`.
+The project is where you are; the space's folder is only a default. `docket
+captain` and `docket autopilot` take `--hint DIR` (the cwd of each terminal of
+the space) and `--focus DIR` (the focused tab's), which the panel passes. Each
+cwd maps to its repo root (a worktree → its main repo), `~` dropped; a folder
+outside git counts as a root itself. In order: the focused tab's root; else the
+space's terminals, one root wins and several are refused, listed ("focus the tab
+of the one you want"); else the space folder if it is not `~`; else "cd into the
+project in a tab of this space, then retry". Nothing starts and no state is
+written on an error. A captain never runs in `~`. A wake uses the repo its pilot
+is keyed to.
 
 What workers and reviewers call (docket sets `DOCKET_TASK` and `DOCKET_ROLE`
 for them):
