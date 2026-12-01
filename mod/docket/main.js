@@ -507,7 +507,7 @@ export default class Docket extends View {
 
   row(task, t) {
     const n = this.needs(task);
-    const sub = [task.id, n ? { accept: "Ready to accept", failed: "Failed", reply: "Waits for your reply", idle: "Worker idle", closed: "PR closed", newer: "Merged PR has newer commits" }[n] : task.state === "review" ? "In review" : task.status, base(task.repo), task.machine]
+    const sub = [task.id, n ? { accept: "Ready to accept", failed: "Failed", reply: task.status?.startsWith("needs you:") ? task.status : "Waits for your reply", idle: "Worker idle", closed: "PR closed", newer: "Merged PR has newer commits" }[n] : task.state === "review" ? "In review" : task.status, base(task.repo), task.machine]
       .filter(Boolean).join(" · ");
     return h_flex().id(`dk-r-${task.machine}-${task.id}`).px(8).py(7).gap(10).rounded(8).items_start().cursor_pointer()
       .hover((s) => s.bg(t.hover))
@@ -680,7 +680,7 @@ export default class Docket extends View {
       .when(Boolean(task.pr), (el) => el.child(div().id("dk-pr").pt(6).text_color(t.accent).cursor_pointer()
         .on_click(() => exec("open", [task.pr]).catch(() => {})).child("Pull request ↗")))
       .when(Boolean(n), (el) => el.child(div().mt(8).px(9).py(6).rounded(7).bg(t.raised).text_color(n === "accept" ? t.foreground : t.blocked)
-        .child({ accept: task.state === "running" ? "Its pull request is merged: accept to finish, or open the conversation." : "Ready: read the proof, then accept or send it back.", failed: `Failed: ${short(task.status)}`, reply: "The agent waits for your reply: open the conversation.", idle: "The worker stopped while the task runs: open the conversation.", closed: "Its pull request was closed: cancel the task, or open the conversation.", newer: "Merged PR has newer commits: open the conversation or cancel." }[n])))
+        .child({ accept: task.state === "running" ? "Its pull request is merged: accept to finish, or open the conversation." : "Ready: read the proof, then accept or send it back.", failed: `Failed: ${short(task.status)}`, reply: task.status?.startsWith("needs you:") ? short(task.status) : "The agent waits for your reply: open the conversation.", idle: "The worker stopped while the task runs: open the conversation.", closed: "Its pull request was closed: cancel the task, or open the conversation.", newer: "Merged PR has newer commits: open the conversation or cancel." }[n])))
       .child(div().pt(10).child(actions))
       .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(short(this.message))))
       .when(summary.length > 0, (el) => el.child(v_flex().id("dk-summary").pt(10).gap(2).text_size(12)

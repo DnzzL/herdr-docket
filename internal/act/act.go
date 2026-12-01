@@ -690,7 +690,7 @@ func (a Act) workerBrief(t task.Task) string {
 	fmt.Fprintf(&b, `. Don't start other agents.
 
 Report with docket (already set up for you):
-- At the start and at each step: %[1]s status "<what you're doing now, at most 40 characters>"
+- At the start and at each step: %[1]s status "<what you're doing now, at most 40 characters>" (a "needs you:" status may be longer)
 - docket types its messages into your input line: ignore any draft text already there.
 - If something blocks you or the task is unclear: set your status to why, ask in this chat and wait.
 - Blocked on a decision only the person can make: set your status to "needs you: <question and numbered options>", then ask in this chat and wait.

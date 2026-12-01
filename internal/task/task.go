@@ -144,7 +144,8 @@ var PRStates = []string{"merged", "newer", "closed"}
 const AskPrefix = "needs you:"
 
 // NeedsYou says why the person must act on the task, or "" when nothing waits
-// on them. An agent waiting for a reply is herdr's to know, not docket's.
+// on them. An agent waiting for a reply is herdr's to know, except one that
+// says so itself with a "needs you:" status.
 // A pull request merged or closed behind a live task's back is the person's
 // to settle: accept the task, or cancel it.
 func (t Task) NeedsYou() string {
