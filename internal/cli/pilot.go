@@ -21,6 +21,9 @@ import (
 // pilotView is a repo's autopilot as docket prints it.
 type pilotView struct {
 	Repo string `json:"repo"`
+	// Unresolved is why no repo could be picked from the terminals (the
+	// captain and "on" refuse); Repo is then the folder asked for.
+	Unresolved string `json:"unresolved,omitempty"`
 	task.Pilot
 }
 
@@ -229,10 +232,13 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	unresolved := ""
 	if r, err := c.resolveRepo(ctx, dir, hints, *focus); err == nil {
 		dir = r
-	} else if verb == "on" || len(hints) > 0 || *focus != "" {
-		return err // ambiguous terminals: show must not name a repo the captain refuses
+	} else if verb == "on" {
+		return err
+	} else {
+		unresolved = err.Error() // show and off still reach a pilot keyed to dir
 	}
 	var p task.Pilot
 	err = c.st.Do(ctx, func(x *store.Tx) error {
@@ -267,7 +273,7 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 		p.Every = cfg.Autopilot.Every
 	}
 	if *asJSON {
-		return json.NewEncoder(c.out).Encode(pilotView{Repo: dir, Pilot: p})
+		return json.NewEncoder(c.out).Encode(pilotView{Repo: dir, Unresolved: unresolved, Pilot: p})
 	}
 	state := "off"
 	if p.On {

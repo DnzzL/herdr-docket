@@ -332,12 +332,21 @@ func TestCaptainInHomeResolvesFromTheSpacesTerminals(t *testing.T) {
 		t.Errorf("autopilot focus: %s", got)
 	}
 
-	// ambiguous terminals: show, toggle and captain all refuse, none names the folder
-	for _, args := range [][]string{{"autopilot", "--json"}, {"autopilot", "on"}, {"captain"}} {
-		a := append(append([]string{}, args...), "--repo", other, "--hint", project, "--hint", plain, "--focus", home)
-		if _, errs, code := e.run(nil, a...); code == 0 || !strings.Contains(errs, "several projects") {
+	// ambiguous terminals: captain and "on" refuse; show and "off" still reach
+	// the pilot keyed to the folder, and say why no project was picked
+	amb := []string{"--repo", other, "--hint", project, "--hint", plain, "--focus", home}
+	for _, args := range [][]string{{"autopilot", "on"}, {"captain"}} {
+		if _, errs, code := e.run(nil, append(append([]string{}, args...), amb...)...); code == 0 || !strings.Contains(errs, "several projects") {
 			t.Errorf("%v: %d %q", args, code, errs)
 		}
+	}
+	e.ok(nil, "autopilot", "on", "--repo", other)
+	if got := e.ok(nil, append([]string{"autopilot", "--json"}, amb...)...); !strings.Contains(got, `"unresolved":"this space's terminals are in several projects`) || !strings.Contains(got, `"on":true`) || !strings.Contains(got, realpath(t, other)) {
+		t.Errorf("show when ambiguous: %s", got)
+	}
+	e.ok(nil, append([]string{"autopilot", "off"}, amb...)...)
+	if got := e.ok(nil, "autopilot", "--repo", other, "--json"); !strings.Contains(got, `"on":false`) {
+		t.Errorf("off when ambiguous: %s", got)
 	}
 
 	// a usable folder is used as today: outside git, and a repo subfolder → root

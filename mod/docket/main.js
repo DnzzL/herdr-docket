@@ -112,8 +112,9 @@ export default class Docket extends View {
           (_e, cx) => this.act(cx, p.machine, args(p.on ? "off" : "on")), t))
         .child(div().flex_1())
         .child(this.button("dk-captain", "Captain", false, (_e, cx) => this.openCaptain(cx, p), t)));
-    if (!p.on) return row;
-    return row
+    const note = p.unresolved ? div().text_size(11.5).text_color(t.blocked).child(short(p.unresolved)) : null;
+    if (!p.on) return note ? row.child(note) : row;
+    return (note ? row.child(note) : row)
       .child(h_flex().gap(6)
         .child(Input.new(this.direction).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
         .child(this.button("dk-dir", "Set", false, (_e, cx) => this.act(cx, p.machine, ["autopilot", "on", "--repo", p.repo, ...this.cwdArgs(), "--direction", this.direction.value().trim() || " "]), t)))
