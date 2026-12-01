@@ -5,6 +5,7 @@
 # on screen for a few seconds.
 #   scripts/panel-shot.sh [out.png] [--live]
 #   --live: panel reads a COPY of your task list (default: 3 fixture tasks)
+#   PS_STATE=on|all|nofolder|fail: autopilot on / scope All / space without folder / docket failing
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=.docket/panel.png; live=0
@@ -28,6 +29,11 @@ trap "exit 130" INT TERM
 
 mkdir -p "$T/mods" "$T/layouts" "$T/state" "$T/data"
 for m in docket docket-artifacts docket-tabs; do ln -s "$root/mod/$m" "$T/mods/$m"; done
+if [ "${PS_STATE:-}" = all ]; then # no click command: start the copy of the mod on scope All
+	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
+	sed -i '' 's/this.scope = "space"; *\/\/ "space"/this.scope = "all"; \/\/ "space"/' "$T/mods/docket/main.js"
+	grep -q 'this.scope = "all"; //' "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=all patch failed" >&2; exit 1; }
+fi
 # the layout minus the Automations tab: that mod isn't in a throwaway home
 jq 'walk(if type=="array" then map(select((type=="object" and (.id=="automations" or .content.mod=="automations"))|not)) else . end)' \
 	"$root/layouts/docket.json" > "$T/layouts/docket.json"
@@ -60,6 +66,11 @@ else
 fi
 
 export HERDR_APP_HOME=$T XDG_STATE_HOME=$T/state XDG_DATA_HOME=$T/data HERDR_TELEMETRY=0 HERDR_APP_NO_SOUND=1
+[ "${PS_STATE:-}" = on ] && (cd "$repo" && docket autopilot on --repo "$repo" >/dev/null)
+if [ "${PS_STATE:-}" = fail ]; then # the panel's docket exits 1 on autopilot, like a broken install
+	printf '#!/bin/sh\n[ "$1" = autopilot ] && { echo "boom: config.toml: bad value" >&2; exit 1; }\nexec %s "$@"\n' "$T/bin/docket" > "$T/bin/docket-panel"
+	chmod +x "$T/bin/docket-panel"; export DOCKET_BIN=$T/bin/docket-panel
+fi
 herdr-app >"$T/app.log" 2>&1 &
 i=0
 until herdr-app status >/dev/null 2>&1; do
@@ -67,7 +78,8 @@ until herdr-app status >/dev/null 2>&1; do
 	sleep 0.5
 done
 herdr-app check "$root/mod/docket" >/dev/null
-herdr-app do space.new --name shot --folder "$repo" >/dev/null
+if [ "${PS_STATE:-}" = nofolder ]; then herdr-app do space.new --name shot --folder "" >/dev/null
+else herdr-app do space.new --name shot --folder "$repo" >/dev/null; fi
 sleep 7   # first refresh of the panel
 herdr-app status | grep -q '"errors": \[\]' || { echo "panel-shot: app errors:" >&2; herdr-app status >&2; exit 1; }
 [ -n "${PS_HOLD:-}" ] && { echo "$T"; sleep "$PS_HOLD"; }

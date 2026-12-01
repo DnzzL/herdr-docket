@@ -56,6 +56,7 @@ export default class Docket extends View {
     this.feedback = InputState.new({ placeholder: "What should change?" });
     this.form = null;
     this.pilot = null;      // the focused space's autopilot, from docket
+    this.pilotWhy = "";     // why this.pilot is null
     this.prefs = null;      // the settings view, when open
     this.agents = [];       // docket agents: [{name, models, model, efforts}]
     this.dropdown = null;   // id of the open dropdown
@@ -93,25 +94,37 @@ export default class Docket extends View {
 
   async loadPilot() {
     const sp = this.space();
-    if (!sp?.folder) { this.pilot = null; return; }
+    this.pilotWhy = "";
+    if (!sp?.folder) { this.pilot = null; this.pilotWhy = "This space has no folder, so it has no autopilot."; return; }
     try {
       const r = await docket(["autopilot", "--repo", sp.folder, "--json", ...this.cwdArgs()], { on: sp.machine, timeout: 10000 });
-      const p = r.code === 0 ? JSON.parse(r.stdout) : null;
-      if (p && (!this.pilot || this.pilot.direction !== p.direction)) this.direction.set_value(p.direction ?? "");
-      this.pilot = p ? { ...p, machine: sp.machine ?? "" } : null;
-    } catch { this.pilot = null; }
+      if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
+      const p = JSON.parse(r.stdout);
+      if (!this.pilot || this.pilot.direction !== p.direction) this.direction.set_value(p.direction ?? "");
+      this.pilot = { ...p, machine: sp.machine ?? "" };
+    } catch (e) { this.pilot = null; this.pilotWhy = `Autopilot unavailable: docket failed: ${String(e.message ?? e)}`; }
   }
 
+  // A switch: track + knob, the label "Autopilot" and a one-line hint. Always
+  // drawn in scope "This space"; when no pilot loads, one line says why.
   pilotRow(t) {
     const p = this.pilot;
-    if (!p || this.scope !== "space") return null;
+    if (this.scope !== "space") return div().pt(2).text_size(11.5).text_color(t.dim).child("Autopilot is per space: pick This space");
+    if (!p) return div().pt(2).text_size(11.5).text_color(t.blocked).child(short(this.pilotWhy || "Autopilot unavailable: not loaded yet"));
     const args = (verb) => ["autopilot", verb, "--repo", p.repo, ...this.cwdArgs()];
+    const sw = h_flex().id("dk-pilot").gap(8).items_center().cursor_pointer()
+      .on_click((_e, cx) => this.act(cx, p.machine, args(p.on ? "off" : "on")))
+      .child(h_flex().w(34).h(18).p(2).rounded(9).items_center().border_1().border_color(p.on ? t.ansi2 : t.input)
+        .bg(p.on ? t.ansi2 : t.surface).when(p.on, (el) => el.justify_end())
+        .child(div().w(12).h(12).rounded(6).bg(p.on ? t.background : t.muted)))
+      .child(div().text_size(13).font_semibold().child("Autopilot"))
+      .child(div().text_size(12).text_color(p.on ? t.ansi2 : t.dim).child(p.on ? "on" : "off"));
     const row = v_flex().gap(6).pt(2)
       .child(h_flex().gap(6).items_center()
-        .child(this.chip("dk-pilot", p.on ? "● Autopilot on" : "○ Autopilot off", p.on,
-          (_e, cx) => this.act(cx, p.machine, args(p.on ? "off" : "on")), t))
+        .child(sw)
         .child(div().flex_1())
-        .child(this.button("dk-captain", "Captain", false, (_e, cx) => this.openCaptain(cx, p), t)));
+        .child(this.button("dk-captain", "Captain", false, (_e, cx) => this.openCaptain(cx, p), t)))
+      .child(div().text_size(11.5).text_color(t.dim).child(`the captain wakes every ${p.every} and works the board`));
     const note = p.unresolved ? div().text_size(11.5).text_color(t.blocked).child(short(p.unresolved)) : null;
     if (!p.on) return note ? row.child(note) : row;
     return (note ? row.child(note) : row)
@@ -119,7 +132,7 @@ export default class Docket extends View {
         .child(Input.new(this.direction).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
         .child(this.button("dk-dir", "Set", false, (_e, cx) => this.act(cx, p.machine, ["autopilot", "on", "--repo", p.repo, ...this.cwdArgs(), "--direction", this.direction.value().trim() || " "]), t)))
       .child(div().text_size(11.5).text_color(t.dim).truncate()
-        .child([`every ${p.every}`, p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")));
+        .child([p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")));
   }
 
   // The captain's own tab: first in the space, named Captain, reused once it
@@ -474,7 +487,7 @@ export default class Docket extends View {
       .child(h_flex().gap(4)
         .child(this.chip("dk-space", "This space", this.scope === "space", (_e, cx) => { this.scope = "space"; cx.notify(); }, t))
         .child(this.chip("dk-all", "All", this.scope === "all", (_e, cx) => { this.scope = "all"; cx.notify(); }, t)))
-      .when(Boolean(this.pilotRow(t)), (el) => el.child(this.pilotRow(t)))
+      .child(this.pilotRow(t))
       .when(Boolean(this.message) && !this.open && !this.form, (el) => el.child(div().text_size(12).text_color(t.blocked).child(short(this.message))))
       .when(Boolean(this.errors[""]), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`docket: ${this.errors[""]}`)));
   }
