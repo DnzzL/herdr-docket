@@ -16,14 +16,15 @@ T=$(mktemp -d /tmp/ps.XXXXXX)
 cleanup() {
 	pid=$(lsof -t "$T/herdr-app.sock" 2>/dev/null | head -1 || true)
 	[ -n "$pid" ] && kill "$pid" 2>/dev/null || true
-	sleep 1
+	sleep 2
 	# the isolated core: its holder carries our state dir, its launcher is the parent
 	for h in $(pgrep -f "$T/state" 2>/dev/null || true); do
 		kill "$(ps -o ppid= -p "$h" | tr -d ' ')" "$h" 2>/dev/null || true
 	done
-	rm -rf "$T"
+	rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T" 2>/dev/null || true; }
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap "exit 130" INT TERM
 
 mkdir -p "$T/mods" "$T/layouts" "$T/state" "$T/data"
 for m in docket docket-artifacts docket-tabs; do ln -s "$root/mod/$m" "$T/mods/$m"; done
@@ -32,6 +33,13 @@ jq 'walk(if type=="array" then map(select((type=="object" and (.id=="automations
 	"$root/layouts/docket.json" > "$T/layouts/docket.json"
 # skip the welcome tour; show the docket layout
 printf '{"frame.welcomed":"finished","layout":"docket"}\n' > "$T/shared.json"
+
+# no "Updated to" toast over the panel
+printf '{"last_run":"%s","presented":[]}\n' "$(herdr-app --version | grep -o '[0-9][0-9.]*' | head -1)" > "$T/update-notes.json"
+
+# the panel and the fixtures run THIS worktree's docket, not the installed one
+mkdir "$T/bin"; (cd "$root" && go build -o "$T/bin/docket" ./cmd/docket)
+export DOCKET_BIN=$T/bin/docket PATH=$T/bin:$PATH
 
 # a git repo for the space's folder
 mkdir "$T/repo"; repo=$(cd "$T/repo" && pwd -P)
@@ -60,7 +68,7 @@ until herdr-app status >/dev/null 2>&1; do
 done
 herdr-app check "$root/mod/docket" >/dev/null
 herdr-app do space.new --name shot --folder "$repo" >/dev/null
-sleep 4   # first refresh of the panel
+sleep 7   # first refresh of the panel
 herdr-app status | grep -q '"errors": \[\]' || { echo "panel-shot: app errors:" >&2; herdr-app status >&2; exit 1; }
 [ -n "${PS_HOLD:-}" ] && { echo "$T"; sleep "$PS_HOLD"; }
 herdr-app shot "$out"

@@ -5,7 +5,7 @@ import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } 
 import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings } from "herdr";
 
 // The app and non-interactive ssh run with a bare PATH: look for docket where it is installed.
-const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec docket "$@"', "docket", ...args], opts);
+const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "${DOCKET_BIN:-docket}" "$@"', "docket", ...args], opts);
 
 const GROUPS = [
   ["needs", "Needs you"],

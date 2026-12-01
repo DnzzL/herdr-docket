@@ -342,7 +342,9 @@ review.rounds = 2
 herdr-app and saves a screenshot. It sets `HERDR_APP_HOME`, `XDG_STATE_HOME`,
 `XDG_DATA_HOME` and `DOCKET_DB` to a temp folder, so the app, its herdr-core,
 its spaces and its task database are separate from yours. It opens a second
-window for about ten seconds and removes everything after. Default data:
+window for about ten seconds and removes everything after. The panel runs
+this worktree's `docket` (built into the temp folder and passed as
+`DOCKET_BIN`, which `mod/docket` honours), not the installed one. Default data:
 fixture tasks; `--live` reads a copy of your task list. Workers get a brief
 rule to use it for any panel change.
 
