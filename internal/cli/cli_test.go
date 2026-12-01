@@ -669,3 +669,24 @@ func TestStatusNeverContradictsTheState(t *testing.T) {
 		t.Fatalf("cancelled task status %q", tk.Status)
 	}
 }
+
+func TestSendRefusesReadyAndDone(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "verdict", "pass")
+	e.wantState(id, "ready")
+	before := e.hcLog()
+	_, errs, code := e.run(nil, "send", id, "one more thing")
+	if code == 0 || !strings.Contains(errs, "is ready: a message changes nothing") || !strings.Contains(errs, `docket reject `+id+` "<feedback>"`) {
+		t.Fatalf("send on ready: exit %d, %q", code, errs)
+	}
+	e.ok(nil, "accept", id)
+	_, errs, code = e.run(nil, "send", id, "thanks", "--reviewer")
+	if code == 0 || !strings.Contains(errs, "is done: a message changes nothing") || strings.Contains(errs, "reject") {
+		t.Fatalf("send on done: exit %d, %q", code, errs)
+	}
+	if strings.Contains(strings.TrimPrefix(e.hcLog(), before), "send ") {
+		t.Fatal("a refused send reached a terminal")
+	}
+}

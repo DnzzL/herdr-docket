@@ -632,6 +632,12 @@ func (c *cmd) send(ctx context.Context, args []string) error {
 	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { t, err = x.Get(pos[0]); return err }); err != nil {
 		return err
 	}
+	switch t.State {
+	case task.Ready: // nothing is running there: the worker would get a second, confusing instruction
+		return fmt.Errorf(`%s is ready: a message changes nothing and the worker gets a second instruction. To change it, use: docket reject %s "<feedback>"`, t.ID, t.ID)
+	case task.Done:
+		return fmt.Errorf("%s is done: a message changes nothing", t.ID)
+	}
 	who, addr := "worker", t.Terminal
 	if *toReviewer {
 		who, addr = "reviewer", t.Reviewer
