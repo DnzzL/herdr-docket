@@ -695,10 +695,10 @@ Report with docket (already set up for you):
 - If something blocks you or the task is unclear: set your status to why, ask in this chat and wait.
 - Blocked on a decision only the person can make: set your status to "needs you: <question and numbered options>", then ask in this chat and wait.
 - Run the project's checks before you say you're done.
-- If you change what people see: screenshot it before and after, from a local or preview run, never production, and put both in the proof. If you can't, say why under "Not proven".%[2]s
+- If you change what people see: screenshot it before and after, from a local or preview run, never production, and put both in the proof. If you can't, say why under "Not proven".%[2]s%[3]s
 - When done, write .docket/proof.md in your folder, in Markdown: what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked.
 - If the change spans several files or changes a structure, also write .docket/shape.md: the smallest view of its shape, in a few lines of fenced text, diff or tsx blocks (no Mermaid, no HTML). A call tree, a component tree or a file tree, as a diff when the shape already existed; one short sentence before each block, lines under 50 characters (it is read in a narrow panel). Then run: %[1]s ready --proof .docket/proof.md
-`, a.Docket, a.prStep())
+`, a.Docket, a.prStep(), panelStep(t.Worktree))
 	if s := strings.TrimSpace(a.Cfg.Task.Setup); s != "" {
 		fmt.Fprintf(&b, "\nBefore the work: %s\n", s)
 	}
@@ -717,6 +717,16 @@ func (a Act) prStep() string {
 - docket opens a pull request for your branch. Before ready, write .docket/pr.md: its first line is the title
   (a Conventional Commit, without the task id), then a blank line, then the body written with the pr skill
   (~/.agents/skills/pr/SKILL.md). Don't push or open the pull request yourself.`
+}
+
+// panelStep tells the worker how to prove a Tasks-panel change, when the
+// worktree carries the isolated-render script.
+func panelStep(worktree string) string {
+	if _, err := os.Stat(filepath.Join(worktree, "scripts", "panel-shot.sh")); err != nil {
+		return ""
+	}
+	return `
+- If you change mod/docket (the Tasks panel): run scripts/panel-shot.sh .docket/after.png (an isolated herdr-app; never write to ~/.config/herdr-app) and put the screenshot in the proof, or say under "Not proven" that it could not render and why. "Checked by reading the code" is not a proof.`
 }
 
 func (a Act) reviewerBrief(t task.Task) string {

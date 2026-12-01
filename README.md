@@ -336,6 +336,20 @@ review.rounds = 2
 
 `DOCKET_DB` and `DOCKET_CONFIG` point at another database or config.
 
+## Check the panel without touching your window
+
+`scripts/panel-shot.sh [out.png] [--live]` renders `mod/docket` in a throwaway
+herdr-app and saves a screenshot. It sets `HERDR_APP_HOME`, `XDG_STATE_HOME`,
+`XDG_DATA_HOME` and `DOCKET_DB` to a temp folder, so the app, its herdr-core,
+its spaces and its task database are separate from yours. It opens a second
+window for about ten seconds and removes everything after. Default data:
+fixture tasks; `--live` reads a copy of your task list. Workers get a brief
+rule to use it for any panel change.
+
+`HERDR_APP_HOME` alone is not enough: the app then shares your herdr-core, so
+you see your spaces and a `tab.new` lands in your window. `XDG_STATE_HOME`
+moves the core's state too.
+
 ## Known gaps
 
 - With `pr = true` the merge happens on GitHub: `accept.check` doesn't run.
@@ -345,6 +359,9 @@ review.rounds = 2
   layout's Automations tab was not opened.
 - Neither a real AI reviewer, a real GitHub pull request nor a real autopilot
   wake has run yet. Each was checked against a fake `hc` and `gh`.
+- `scripts/panel-shot.sh` fixtures are `todo` and `cancelled` tasks only: no
+  running, review or ready row is rendered by it. The panel is shown in the
+  `docket` layout without the Automations tab. macOS only (tested).
 - Images referenced relatively from a proof may not render in the panel.
 - A cancelled task with unmerged commits keeps its branch, and a failed task
   keeps its worktree until it is cancelled. Resetting the database restarts

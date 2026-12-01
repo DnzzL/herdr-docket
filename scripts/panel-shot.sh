@@ -1,0 +1,66 @@
+#!/bin/sh
+# Render the Tasks panel (mod/docket) in a throwaway herdr-app and save a PNG.
+# Own app home, own herdr-core, own docket database: the live ~/.config/herdr-app,
+# its spaces and ~/.local/share/docket are never touched. A second window opens
+# on screen for a few seconds.
+#   scripts/panel-shot.sh [out.png] [--live]
+#   --live: panel reads a COPY of your task list (default: 3 fixture tasks)
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=.docket/panel.png; live=0
+for a in "$@"; do case $a in --live) live=1 ;; *) out=$a ;; esac; done
+case $out in /*) ;; *) out=$PWD/$out ;; esac
+mkdir -p "$(dirname "$out")"
+
+T=$(mktemp -d /tmp/ps.XXXXXX)
+cleanup() {
+	pid=$(lsof -t "$T/herdr-app.sock" 2>/dev/null | head -1 || true)
+	[ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+	sleep 1
+	# the isolated core: its holder carries our state dir, its launcher is the parent
+	for h in $(pgrep -f "$T/state" 2>/dev/null || true); do
+		kill "$(ps -o ppid= -p "$h" | tr -d ' ')" "$h" 2>/dev/null || true
+	done
+	rm -rf "$T"
+}
+trap cleanup EXIT INT TERM
+
+mkdir -p "$T/mods" "$T/layouts" "$T/state" "$T/data"
+for m in docket docket-artifacts docket-tabs; do ln -s "$root/mod/$m" "$T/mods/$m"; done
+# the layout minus the Automations tab: that mod isn't in a throwaway home
+jq 'walk(if type=="array" then map(select((type=="object" and (.id=="automations" or .content.mod=="automations"))|not)) else . end)' \
+	"$root/layouts/docket.json" > "$T/layouts/docket.json"
+# skip the welcome tour; show the docket layout
+printf '{"frame.welcomed":"finished","layout":"docket"}\n' > "$T/shared.json"
+
+# a git repo for the space's folder
+mkdir "$T/repo"; repo=$(cd "$T/repo" && pwd -P)
+git -C "$repo" init -q -b main
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+
+export DOCKET_DB=$T/tasks.db DOCKET_CONFIG=$T/config.toml
+if [ "$live" = 1 ]; then
+	src=${DOCKET_LIVE_DB:-$HOME/.local/share/docket/tasks.db}
+	sqlite3 "file:$src?mode=ro" ".backup '$DOCKET_DB'"
+else
+	: > "$DOCKET_CONFIG"
+	(cd "$repo" &&
+	 docket add "Fixture: a task waiting to start" --prompt "x" >/dev/null &&
+	 docket add "Fixture: another idea" --prompt "x" >/dev/null &&
+	 docket add "Fixture: a third one, dropped" --prompt "x" >/dev/null &&
+	 docket cancel "$(docket ls --json | sed -n 's/.*"id": *"\([^"]*\)".*/\1/p' | tail -1)" >/dev/null)
+fi
+
+export HERDR_APP_HOME=$T XDG_STATE_HOME=$T/state XDG_DATA_HOME=$T/data HERDR_TELEMETRY=0 HERDR_APP_NO_SOUND=1
+herdr-app >"$T/app.log" 2>&1 &
+i=0
+until herdr-app status >/dev/null 2>&1; do
+	i=$((i+1)); [ $i -gt 40 ] && { echo "panel-shot: herdr-app did not start" >&2; cat "$T/app.log" >&2; exit 1; }
+	sleep 0.5
+done
+herdr-app check "$root/mod/docket" >/dev/null
+herdr-app do space.new --name shot --folder "$repo" >/dev/null
+sleep 4   # first refresh of the panel
+herdr-app status | grep -q '"errors": \[\]' || { echo "panel-shot: app errors:" >&2; herdr-app status >&2; exit 1; }
+[ -n "${PS_HOLD:-}" ] && { echo "$T"; sleep "$PS_HOLD"; }
+herdr-app shot "$out"
