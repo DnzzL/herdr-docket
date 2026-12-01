@@ -127,23 +127,18 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-// guardRepo refuses a folder a captain must not run in: one outside git, or
-// the home directory. hints are folders of the space's terminals: when exactly
+// guardRepo refuses the home directory, where a captain must not run (a folder
+// outside git is a legitimate project root). hints are folders of the space's terminals: when exactly
 // one git repo holds them, the error names it.
 func (c *cmd) guardRepo(ctx context.Context, dir string, hints []string) error {
 	home, _ := os.UserHomeDir()
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
 	}
-	isHome := home != "" && dir == home
-	if !isHome && act.InGit(ctx, dir) {
+	if home == "" || dir != home {
 		return nil
 	}
-	shown := dir
-	if isHome {
-		shown = "~"
-	}
-	msg := fmt.Sprintf("this space's folder is %s, not a repo: open the space in the project folder", shown)
+	msg := "this space's folder is ~, not a repo: open the space in the project folder"
 	var found []string
 	for _, h := range hints {
 		h, err := repoDir(h)

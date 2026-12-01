@@ -98,13 +98,13 @@ the panel passes the space's id with `--space ID`, and without it you get
 the repo's first captain. The captain turns what you ask
 for into tasks and never writes code itself.
 
-A captain only starts in a git repo. If the folder is not inside one, or is your
-home directory, `docket captain` and `docket autopilot on` refuse with one
-message ("this space's folder is ~, not a repo: open the space in the project
-folder"), start nothing and write no state; the panel shows it where it shows
-other errors. When the space's terminals (`--hint DIR`, which the panel passes)
-sit in exactly one repo, the message names it. A wake never starts a captain
-in such a folder.
+A captain never starts in your home directory. If the space's folder is `~`,
+`docket captain` and `docket autopilot on` refuse with one message ("this space's
+folder is ~, not a repo: open the space in the project folder"), start nothing
+and write no state; the panel shows it where it shows other errors. When the
+space's terminals (`--hint DIR`, which the panel passes) sit in exactly one git
+repo, the message names it as a suggestion. A wake never starts a captain in
+`~` either. A folder outside git is a project root like any other.
 
 What workers and reviewers call (docket sets `DOCKET_TASK` and `DOCKET_ROLE`
 for them):

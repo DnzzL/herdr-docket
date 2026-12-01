@@ -33,7 +33,6 @@ func captain(repo string) map[string]string {
 
 func TestCaptainIsStartedOnceAndRestartedWhenGone(t *testing.T) {
 	e := newEnv(t)
-	e.gitRepo()
 	addr := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo))
 	if !strings.Contains(e.hcLog(), "Write titles and prompts in English") {
 		t.Errorf("captain brief doesn't ask for English")
@@ -52,7 +51,6 @@ func TestCaptainIsStartedOnceAndRestartedWhenGone(t *testing.T) {
 
 func TestAutopilotWakesTheCaptainOnScheduleAndOnEvents(t *testing.T) {
 	e := newEnv(t)
-	e.gitRepo()
 	e.ok(nil, "autopilot", "on", "--repo", e.repo, "--every", "1h", "--direction", "Ship the login fixes")
 	e.ok(nil, "tick") // first wake: starts the captain with the wake in its brief
 	p := e.pilot()
@@ -184,7 +182,6 @@ func realpath(t *testing.T, p string) string {
 
 func TestCaptainIsPerSpace(t *testing.T) {
 	e := newEnv(t)
-	e.gitRepo()
 	cap := func(space string) string {
 		return strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", space))
 	}
@@ -206,7 +203,6 @@ func TestCaptainIsPerSpace(t *testing.T) {
 
 func TestCaptainFromBeforeSpacesGoesToTheSpaceItRunsIn(t *testing.T) {
 	e := newEnv(t)
-	e.gitRepo()
 	old := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo)) // no space: as before
 	// space B asks first, the panel says the old captain runs in A
 	b := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-b", "--claim", "sp-a"))
@@ -221,7 +217,6 @@ func TestCaptainFromBeforeSpacesGoesToTheSpaceItRunsIn(t *testing.T) {
 
 func TestCaptainNameFitsHcWithARealSpaceId(t *testing.T) {
 	e := newEnv(t)
-	e.gitRepo()
 	e.ok(nil, "captain", "--repo", e.repo, "--space", "sp10a07b990b40bfdd15aa6dba1a495c16")
 	for _, l := range strings.Split(e.hcLog(), "\n") {
 		if _, rest, ok := strings.Cut(l, "--name "); ok {
@@ -232,8 +227,8 @@ func TestCaptainNameFitsHcWithARealSpaceId(t *testing.T) {
 	}
 }
 
-// a captain never starts in a folder that is not a repo, or in home
-func TestCaptainRefusesAFolderThatIsNotARepo(t *testing.T) {
+// a captain never starts in the home directory; a non-git folder is fine
+func TestCaptainRefusesHomeOnly(t *testing.T) {
 	e := newEnv(t)
 	home := filepath.Join(e.dir, "home")
 	os.Mkdir(home, 0o755)
@@ -257,18 +252,14 @@ func TestCaptainRefusesAFolderThatIsNotARepo(t *testing.T) {
 		}
 		return errs
 	}
-	const want = "not a repo: open the space in the project folder"
+	const want = "folder is ~, not a repo: open the space in the project folder"
 
-	if errs := refused("captain", "--repo", e.repo); !strings.Contains(errs, want) || !strings.Contains(errs, "folder is "+realpath(t, e.repo)) {
-		t.Errorf("non-git folder: %q", errs)
-	}
-	if errs := refused("captain", "--repo", home); !strings.Contains(errs, "folder is ~, "+want) {
+	if errs := refused("captain", "--repo", home); !strings.Contains(errs, want) || strings.Contains(errs, "terminal of this space") {
 		t.Errorf("home: %q", errs)
 	}
 	if errs := refused("autopilot", "on", "--repo", home); !strings.Contains(errs, want) {
 		t.Errorf("autopilot on in home: %q", errs)
 	}
-	// one repo among the space's terminals: named; two: no guess
 	if errs := refused("captain", "--repo", home, "--hint", project, "--hint", filepath.Join(project, "sub"), "--hint", e.dir); !strings.Contains(errs, "terminal of this space is in "+realpath(t, project)) {
 		t.Errorf("no suggestion: %q", errs)
 	}
@@ -280,7 +271,12 @@ func TestCaptainRefusesAFolderThatIsNotARepo(t *testing.T) {
 		t.Errorf("state written for home: %+v %v", p, err)
 	}
 
-	// a subfolder of a repo still works, and resolves to the root
+	// a folder outside git works as before
+	e.ok(nil, "captain", "--repo", e.repo)
+	if !strings.Contains(e.hcLog(), "--cwd "+realpath(t, e.repo)) {
+		t.Errorf("no captain in the non-git folder:\n%s", e.hcLog())
+	}
+	// a subfolder of a repo resolves to the root
 	sub := filepath.Join(project, "sub")
 	os.Mkdir(sub, 0o755)
 	e.ok(nil, "captain", "--repo", sub)
@@ -290,11 +286,14 @@ func TestCaptainRefusesAFolderThatIsNotARepo(t *testing.T) {
 }
 
 // a pilot stored for home before the guard never wakes a captain
-func TestTickDoesNotWakeAStalePilotKeyedToANonRepo(t *testing.T) {
+func TestTickDoesNotWakeAStalePilotKeyedToHome(t *testing.T) {
 	e := newEnv(t)
-	e.gitRepo()
+	t.Setenv("HOME", realpath(t, e.repo))
+	e.ok(nil, "autopilot", "--repo", e.repo, "--json") // reads only
+	// plant the stale state the way an old docket would have: on, via a HOME elsewhere
+	t.Setenv("HOME", filepath.Join(e.dir, "elsewhere"))
 	e.ok(nil, "autopilot", "on", "--repo", e.repo)
-	os.RemoveAll(filepath.Join(e.repo, ".git")) // stale: the folder is no repo
+	t.Setenv("HOME", realpath(t, e.repo))
 	e.run(nil, "tick")
 	if strings.Contains(e.hcLog(), "run ") {
 		t.Fatalf("a stale pilot started a captain:\n%s", e.hcLog())
