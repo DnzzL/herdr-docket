@@ -227,61 +227,92 @@ func TestCaptainNameFitsHcWithARealSpaceId(t *testing.T) {
 	}
 }
 
-// a captain never starts in the home directory; a non-git folder is fine
-func TestCaptainRefusesHomeOnly(t *testing.T) {
+// a space whose folder is ~ takes its project from its terminals' cwds
+func TestCaptainInHomeResolvesFromTheSpacesTerminals(t *testing.T) {
 	e := newEnv(t)
 	home := filepath.Join(e.dir, "home")
-	os.Mkdir(home, 0o755)
+	project := filepath.Join(home, "project")
+	other := filepath.Join(e.dir, "other")
+	plain := filepath.Join(e.dir, "plain") // not a git repo: a root itself
+	for _, d := range []string{project, filepath.Join(project, "sub"), other, plain} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Setenv("HOME", home)
-	project := filepath.Join(e.dir, "project")
-	os.Mkdir(project, 0o755)
-	e.git(project, "init", "-q", "-b", "main")
-	e.commit(project, "README.md", "hi")
-	other := filepath.Join(e.dir, "other") // a second repo
-	os.Mkdir(other, 0o755)
-	e.git(other, "init", "-q", "-b", "main")
-
+	for _, d := range []string{project, other} {
+		e.git(d, "init", "-q", "-b", "main")
+		e.commit(d, "README.md", "hi")
+	}
+	cwd := func() string {
+		log := e.hcLog()
+		i := strings.LastIndex(log, "--cwd ")
+		if i < 0 {
+			return ""
+		}
+		return strings.Fields(log[i+len("--cwd "):])[0]
+	}
+	started := func(args ...string) string {
+		t.Helper()
+		e.ok(nil, append([]string{"captain", "--space", "sp-" + strings.Join(args, "")[:3], "--repo", home}, args...)...)
+		return cwd()
+	}
 	refused := func(args ...string) string {
 		t.Helper()
-		out, errs, code := e.run(nil, args...)
-		if code == 0 || out != "" {
-			t.Fatalf("docket %v: exit %d, out %q; want a refusal", args, code, out)
-		}
-		if strings.Contains(e.hcLog(), "run ") {
-			t.Fatalf("a captain was started:\n%s", e.hcLog())
+		before := e.hcLog()
+		out, errs, code := e.run(nil, append([]string{"captain", "--repo", home}, args...)...)
+		if code == 0 || out != "" || e.hcLog() != before {
+			t.Fatalf("captain %v: exit %d, out %q; want a refusal that starts nothing", args, code, out)
 		}
 		return errs
 	}
-	const want = "folder is ~, not a repo: open the space in the project folder"
 
-	if errs := refused("captain", "--repo", home); !strings.Contains(errs, want) || strings.Contains(errs, "terminal of this space") {
-		t.Errorf("home: %q", errs)
+	// (2) one root: subfolders and home itself dedupe
+	if got := started("--hint", filepath.Join(project, "sub"), "--hint", project, "--hint", home); got != realpath(t, project) {
+		t.Errorf("one root: cwd %q, want %q", got, realpath(t, project))
 	}
-	if errs := refused("autopilot", "on", "--repo", home); !strings.Contains(errs, want) {
-		t.Errorf("autopilot on in home: %q", errs)
+	// a non-git folder that is not home counts as a root
+	if got := started("--hint", home, "--hint", plain); got != realpath(t, plain) {
+		t.Errorf("non-git root: cwd %q", got)
 	}
-	if errs := refused("captain", "--repo", home, "--hint", project, "--hint", filepath.Join(project, "sub"), "--hint", e.dir); !strings.Contains(errs, "terminal of this space is in "+realpath(t, project)) {
-		t.Errorf("no suggestion: %q", errs)
+	// (3) several roots: the focused tab's wins, else a refusal listing them
+	if got := started("--hint", project, "--hint", other, "--focus", other); got != realpath(t, other) {
+		t.Errorf("focus: cwd %q", got)
 	}
-	if errs := refused("captain", "--repo", home, "--hint", project, "--hint", other); strings.Contains(errs, "terminal of this space") {
-		t.Errorf("guessed between two repos: %q", errs)
+	errs := refused("--hint", project, "--hint", other)
+	if !strings.Contains(errs, "several projects") || !strings.Contains(errs, realpath(t, project)) || !strings.Contains(errs, realpath(t, other)) {
+		t.Errorf("several: %q", errs)
+	}
+	if errs := refused("--hint", project, "--hint", other, "--focus", home); !strings.Contains(errs, "several projects") {
+		t.Errorf("focus in home picked a root: %q", errs)
+	}
+	// (4) none: terminals in ~ only, or no terminals
+	for _, args := range [][]string{{"--hint", home}, nil} {
+		if errs := refused(args...); !strings.Contains(errs, "cd into the project in a tab of this space, then retry") {
+			t.Errorf("none %v: %q", args, errs)
+		}
+	}
+	if _, errs, code := e.run(nil, "autopilot", "on", "--repo", home); code == 0 || !strings.Contains(errs, "cd into the project") {
+		t.Errorf("autopilot on in ~ with no project: %d %q", code, errs)
 	}
 	var p pilot
 	if err := json.Unmarshal([]byte(e.ok(nil, "autopilot", "--repo", home, "--json")), &p); err != nil || p.On || p.Captain != "" {
 		t.Errorf("state written for home: %+v %v", p, err)
 	}
-
-	// a folder outside git works as before
-	e.ok(nil, "captain", "--repo", e.repo)
-	if !strings.Contains(e.hcLog(), "--cwd "+realpath(t, e.repo)) {
-		t.Errorf("no captain in the non-git folder:\n%s", e.hcLog())
+	// autopilot on resolves the same way
+	e.ok(nil, "autopilot", "on", "--repo", home, "--hint", project)
+	if got := e.ok(nil, "autopilot", "--repo", home, "--hint", project, "--json"); !strings.Contains(got, `"on":true`) || !strings.Contains(got, realpath(t, project)) {
+		t.Errorf("autopilot on from terminals: %s", got)
 	}
-	// a subfolder of a repo resolves to the root
-	sub := filepath.Join(project, "sub")
-	os.Mkdir(sub, 0o755)
-	e.ok(nil, "captain", "--repo", sub)
-	if !strings.Contains(e.hcLog(), "--cwd "+realpath(t, project)) {
-		t.Errorf("captain not at the repo root:\n%s", e.hcLog())
+
+	// a usable folder is used as today: outside git, and a repo subfolder → root
+	e.ok(nil, "captain", "--space", "sp-plain", "--repo", e.repo)
+	if cwd() != realpath(t, e.repo) {
+		t.Errorf("non-git folder: cwd %q", cwd())
+	}
+	e.ok(nil, "captain", "--space", "sp-sub", "--repo", filepath.Join(project, "sub"))
+	if cwd() != realpath(t, project) {
+		t.Errorf("subfolder: cwd %q", cwd())
 	}
 }
 

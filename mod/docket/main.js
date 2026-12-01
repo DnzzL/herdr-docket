@@ -95,7 +95,7 @@ export default class Docket extends View {
     const sp = this.space();
     if (!sp?.folder) { this.pilot = null; return; }
     try {
-      const r = await docket(["autopilot", "--repo", sp.folder, "--json"], { on: sp.machine, timeout: 10000 });
+      const r = await docket(["autopilot", "--repo", sp.folder, "--json", ...this.cwdArgs()], { on: sp.machine, timeout: 10000 });
       const p = r.code === 0 ? JSON.parse(r.stdout) : null;
       if (p && (!this.pilot || this.pilot.direction !== p.direction)) this.direction.set_value(p.direction ?? "");
       this.pilot = p ? { ...p, machine: sp.machine ?? "" } : null;
@@ -128,10 +128,7 @@ export default class Docket extends View {
       // the captain from before spaces: its pane says which space it runs in
       const old = p.captain && panes().find((x) => x.terminal === (p.machine ? `${p.machine}/${p.captain}` : p.captain));
       const home = old && spaces().find((s) => s.tabs.some((t) => t.id === old.tab));
-      // where the space's terminals are: docket names the one repo they share, if any
-      const tabs = new Set((this.space()?.tabs ?? []).map((t) => t.id));
-      const hints = panes().filter((x) => tabs.has(x.tab)).map((x) => terminals().find((t) => t.address === x.terminal)?.cwd).filter(Boolean)
-        .flatMap((d) => ["--hint", d]);
+      const hints = this.cwdArgs();
       const r = await docket(["captain", "--repo", p.repo, "--space", this.space()?.id ?? "", "--claim", home?.id ?? "", ...hints], { on: p.machine || null, timeout: 60000 })
         .catch((e) => ({ code: 1, stderr: String(e) }));
       if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
@@ -406,6 +403,18 @@ export default class Docket extends View {
     if (t.state === "todo") return "todo";
     if (t.state === "done") return "done";
     return null; // cancelled
+  }
+
+  // Where the space's terminals are, for a space whose folder is ~: docket
+  // resolves the project from them (--hint each cwd, --focus the focused tab's).
+  cwdArgs() {
+    const sp = this.space();
+    const tabs = new Set((sp?.tabs ?? []).map((t) => t.id));
+    const cwd = (x) => terminals().find((t) => t.address === x.terminal)?.cwd;
+    const mine = panes().filter((x) => tabs.has(x.tab));
+    const f = focused();
+    const focus = mine.find((x) => x.tab === f?.tab) ?? mine.find((x) => x.terminal === f?.terminal);
+    return [...mine.map(cwd).filter(Boolean).flatMap((d) => ["--hint", d]), ...(focus && cwd(focus) ? ["--focus", cwd(focus)] : [])];
   }
 
   space() {

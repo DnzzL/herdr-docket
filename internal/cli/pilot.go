@@ -32,14 +32,15 @@ func (c *cmd) captain(ctx context.Context, args []string) error {
 	claim := fs.String("claim", "", "")
 	var hints multi
 	fs.Var(&hints, "hint", "")
-	if _, err := parse(fs, args, 0, "only --repo DIR, --space ID, --claim ID and --hint DIR"); err != nil {
+	focus := fs.String("focus", "", "")
+	if _, err := parse(fs, args, 0, "only --repo DIR, --space ID, --claim ID, --hint DIR and --focus DIR"); err != nil {
 		return err
 	}
 	dir, err := c.repoRoot(ctx, *repo)
 	if err != nil {
 		return err
 	}
-	if err := c.guardRepo(ctx, dir, hints); err != nil {
+	if dir, err = c.resolveRepo(ctx, dir, hints, *focus); err != nil {
 		return err
 	}
 	addr, err := c.ensureCaptain(ctx, dir, *space, *claim)
@@ -127,32 +128,48 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-// guardRepo refuses the home directory, where a captain must not run (a folder
-// outside git is a legitimate project root). hints are folders of the space's terminals: when exactly
-// one git repo holds them, the error names it.
-func (c *cmd) guardRepo(ctx context.Context, dir string, hints []string) error {
+// resolveRepo is the folder a captain runs in. A usable folder is itself; the
+// home directory (a space made from nothing) is not: the repo then comes from
+// the cwds of the space's terminals (hints), each mapped to its repo root, home
+// dropped. One root wins; with several, the focused terminal's (focus) if it is
+// one of them; otherwise an error says what to do. A folder outside git counts
+// as a root itself.
+func (c *cmd) resolveRepo(ctx context.Context, dir string, hints []string, focus string) (string, error) {
 	home, _ := os.UserHomeDir()
 	if real, err := filepath.EvalSymlinks(home); err == nil {
 		home = real
 	}
 	if home == "" || dir != home {
-		return nil
+		return dir, nil
 	}
-	msg := "this space's folder is ~, not a repo: open the space in the project folder"
+	root := func(h string) string {
+		h, err := repoDir(h)
+		if err != nil {
+			return ""
+		}
+		if r := act.RepoRoot(ctx, h); r != home {
+			return r
+		}
+		return ""
+	}
 	var found []string
 	for _, h := range hints {
-		h, err := repoDir(h)
-		if err != nil || !act.InGit(ctx, h) {
-			continue
-		}
-		if root := act.RepoRoot(ctx, h); root != home && !slices.Contains(found, root) {
-			found = append(found, root)
+		if r := root(h); r != "" && !slices.Contains(found, r) {
+			found = append(found, r)
 		}
 	}
-	if len(found) == 1 {
-		msg += " (a terminal of this space is in " + found[0] + ": open the space there)"
+	switch {
+	case len(found) == 1:
+		return found[0], nil
+	case len(found) == 0:
+		return "", errors.New("this space's folder is ~, not a repo, and none of its terminals is in a project: cd into the project in a tab of this space, then retry")
 	}
-	return errors.New(msg)
+	if focus != "" {
+		if r := root(focus); slices.Contains(found, r) {
+			return r, nil
+		}
+	}
+	return "", fmt.Errorf("this space's folder is ~ and its terminals are in several projects (%s): focus the tab of the one you want, then retry", strings.Join(found, ", "))
 }
 
 func (c *cmd) repoRoot(ctx context.Context, repo string) (string, error) {
@@ -169,6 +186,7 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 	repo := fs.String("repo", "", "")
 	var hints multi
 	fs.Var(&hints, "hint", "")
+	focus := fs.String("focus", "", "")
 	every := fs.String("every", "", "")
 	direction := fs.String("direction", "", "")
 	asJSON := fs.Bool("json", false, "")
@@ -207,10 +225,10 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if verb == "on" {
-		if err := c.guardRepo(ctx, dir, hints); err != nil {
-			return err
-		}
+	if r, err := c.resolveRepo(ctx, dir, hints, *focus); err == nil {
+		dir = r
+	} else if verb == "on" {
+		return err
 	}
 	var p task.Pilot
 	err = c.st.Do(ctx, func(x *store.Tx) error {
@@ -309,7 +327,7 @@ func (c *cmd) wakePilots(ctx context.Context) error {
 }
 
 func (c *cmd) wake(ctx context.Context, repo string, p task.Pilot) error {
-	if err := c.guardRepo(ctx, repo, nil); err != nil { // a stale pilot keyed to ~
+	if _, err := c.resolveRepo(ctx, repo, nil, ""); err != nil { // a stale pilot keyed to ~
 		return err
 	}
 	cfg, err := c.cfg.For(repo)
