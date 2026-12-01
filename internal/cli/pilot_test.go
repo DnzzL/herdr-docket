@@ -33,6 +33,7 @@ func captain(repo string) map[string]string {
 
 func TestCaptainIsStartedOnceAndRestartedWhenGone(t *testing.T) {
 	e := newEnv(t)
+	e.gitRepo()
 	addr := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo))
 	if !strings.Contains(e.hcLog(), "Write titles and prompts in English") {
 		t.Errorf("captain brief doesn't ask for English")
@@ -51,6 +52,7 @@ func TestCaptainIsStartedOnceAndRestartedWhenGone(t *testing.T) {
 
 func TestAutopilotWakesTheCaptainOnScheduleAndOnEvents(t *testing.T) {
 	e := newEnv(t)
+	e.gitRepo()
 	e.ok(nil, "autopilot", "on", "--repo", e.repo, "--every", "1h", "--direction", "Ship the login fixes")
 	e.ok(nil, "tick") // first wake: starts the captain with the wake in its brief
 	p := e.pilot()
@@ -182,6 +184,7 @@ func realpath(t *testing.T, p string) string {
 
 func TestCaptainIsPerSpace(t *testing.T) {
 	e := newEnv(t)
+	e.gitRepo()
 	cap := func(space string) string {
 		return strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", space))
 	}
@@ -203,6 +206,7 @@ func TestCaptainIsPerSpace(t *testing.T) {
 
 func TestCaptainFromBeforeSpacesGoesToTheSpaceItRunsIn(t *testing.T) {
 	e := newEnv(t)
+	e.gitRepo()
 	old := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo)) // no space: as before
 	// space B asks first, the panel says the old captain runs in A
 	b := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-b", "--claim", "sp-a"))
@@ -217,6 +221,7 @@ func TestCaptainFromBeforeSpacesGoesToTheSpaceItRunsIn(t *testing.T) {
 
 func TestCaptainNameFitsHcWithARealSpaceId(t *testing.T) {
 	e := newEnv(t)
+	e.gitRepo()
 	e.ok(nil, "captain", "--repo", e.repo, "--space", "sp10a07b990b40bfdd15aa6dba1a495c16")
 	for _, l := range strings.Split(e.hcLog(), "\n") {
 		if _, rest, ok := strings.Cut(l, "--name "); ok {
@@ -224,5 +229,74 @@ func TestCaptainNameFitsHcWithARealSpaceId(t *testing.T) {
 				t.Errorf("bad hc name %q", n)
 			}
 		}
+	}
+}
+
+// a captain never starts in a folder that is not a repo, or in home
+func TestCaptainRefusesAFolderThatIsNotARepo(t *testing.T) {
+	e := newEnv(t)
+	home := filepath.Join(e.dir, "home")
+	os.Mkdir(home, 0o755)
+	t.Setenv("HOME", home)
+	project := filepath.Join(e.dir, "project")
+	os.Mkdir(project, 0o755)
+	e.git(project, "init", "-q", "-b", "main")
+	e.commit(project, "README.md", "hi")
+	other := filepath.Join(e.dir, "other") // a second repo
+	os.Mkdir(other, 0o755)
+	e.git(other, "init", "-q", "-b", "main")
+
+	refused := func(args ...string) string {
+		t.Helper()
+		out, errs, code := e.run(nil, args...)
+		if code == 0 || out != "" {
+			t.Fatalf("docket %v: exit %d, out %q; want a refusal", args, code, out)
+		}
+		if strings.Contains(e.hcLog(), "run ") {
+			t.Fatalf("a captain was started:\n%s", e.hcLog())
+		}
+		return errs
+	}
+	const want = "not a repo: open the space in the project folder"
+
+	if errs := refused("captain", "--repo", e.repo); !strings.Contains(errs, want) || !strings.Contains(errs, "folder is "+realpath(t, e.repo)) {
+		t.Errorf("non-git folder: %q", errs)
+	}
+	if errs := refused("captain", "--repo", home); !strings.Contains(errs, "folder is ~, "+want) {
+		t.Errorf("home: %q", errs)
+	}
+	if errs := refused("autopilot", "on", "--repo", home); !strings.Contains(errs, want) {
+		t.Errorf("autopilot on in home: %q", errs)
+	}
+	// one repo among the space's terminals: named; two: no guess
+	if errs := refused("captain", "--repo", home, "--hint", project, "--hint", filepath.Join(project, "sub"), "--hint", e.dir); !strings.Contains(errs, "terminal of this space is in "+realpath(t, project)) {
+		t.Errorf("no suggestion: %q", errs)
+	}
+	if errs := refused("captain", "--repo", home, "--hint", project, "--hint", other); strings.Contains(errs, "terminal of this space") {
+		t.Errorf("guessed between two repos: %q", errs)
+	}
+	var p pilot
+	if err := json.Unmarshal([]byte(e.ok(nil, "autopilot", "--repo", home, "--json")), &p); err != nil || p.On || p.Captain != "" {
+		t.Errorf("state written for home: %+v %v", p, err)
+	}
+
+	// a subfolder of a repo still works, and resolves to the root
+	sub := filepath.Join(project, "sub")
+	os.Mkdir(sub, 0o755)
+	e.ok(nil, "captain", "--repo", sub)
+	if !strings.Contains(e.hcLog(), "--cwd "+realpath(t, project)) {
+		t.Errorf("captain not at the repo root:\n%s", e.hcLog())
+	}
+}
+
+// a pilot stored for home before the guard never wakes a captain
+func TestTickDoesNotWakeAStalePilotKeyedToANonRepo(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.ok(nil, "autopilot", "on", "--repo", e.repo)
+	os.RemoveAll(filepath.Join(e.repo, ".git")) // stale: the folder is no repo
+	e.run(nil, "tick")
+	if strings.Contains(e.hcLog(), "run ") {
+		t.Fatalf("a stale pilot started a captain:\n%s", e.hcLog())
 	}
 }

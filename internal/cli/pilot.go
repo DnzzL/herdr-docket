@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,11 +30,16 @@ func (c *cmd) captain(ctx context.Context, args []string) error {
 	repo := fs.String("repo", "", "")
 	space := fs.String("space", "", "")
 	claim := fs.String("claim", "", "")
-	if _, err := parse(fs, args, 0, "only --repo DIR, --space ID and --claim ID"); err != nil {
+	var hints multi
+	fs.Var(&hints, "hint", "")
+	if _, err := parse(fs, args, 0, "only --repo DIR, --space ID, --claim ID and --hint DIR"); err != nil {
 		return err
 	}
 	dir, err := c.repoRoot(ctx, *repo)
 	if err != nil {
+		return err
+	}
+	if err := c.guardRepo(ctx, dir, hints); err != nil {
 		return err
 	}
 	addr, err := c.ensureCaptain(ctx, dir, *space, *claim)
@@ -115,6 +121,45 @@ func mapValues(m map[string]string) []string {
 	return v
 }
 
+// multi is a repeatable string flag.
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+
+// guardRepo refuses a folder a captain must not run in: one outside git, or
+// the home directory. hints are folders of the space's terminals: when exactly
+// one git repo holds them, the error names it.
+func (c *cmd) guardRepo(ctx context.Context, dir string, hints []string) error {
+	home, _ := os.UserHomeDir()
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	isHome := home != "" && dir == home
+	if !isHome && act.InGit(ctx, dir) {
+		return nil
+	}
+	shown := dir
+	if isHome {
+		shown = "~"
+	}
+	msg := fmt.Sprintf("this space's folder is %s, not a repo: open the space in the project folder", shown)
+	var found []string
+	for _, h := range hints {
+		h, err := repoDir(h)
+		if err != nil || !act.InGit(ctx, h) {
+			continue
+		}
+		if root := act.RepoRoot(ctx, h); root != home && !slices.Contains(found, root) {
+			found = append(found, root)
+		}
+	}
+	if len(found) == 1 {
+		msg += " (a terminal of this space is in " + found[0] + ": open the space there)"
+	}
+	return errors.New(msg)
+}
+
 func (c *cmd) repoRoot(ctx context.Context, repo string) (string, error) {
 	dir, err := repoDir(repo)
 	if err != nil {
@@ -127,6 +172,8 @@ func (c *cmd) repoRoot(ctx context.Context, repo string) (string, error) {
 func (c *cmd) autopilot(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("autopilot", flag.ContinueOnError)
 	repo := fs.String("repo", "", "")
+	var hints multi
+	fs.Var(&hints, "hint", "")
 	every := fs.String("every", "", "")
 	direction := fs.String("direction", "", "")
 	asJSON := fs.Bool("json", false, "")
@@ -164,6 +211,11 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 	dir, err := c.repoRoot(ctx, *repo)
 	if err != nil {
 		return err
+	}
+	if verb == "on" {
+		if err := c.guardRepo(ctx, dir, hints); err != nil {
+			return err
+		}
 	}
 	var p task.Pilot
 	err = c.st.Do(ctx, func(x *store.Tx) error {
@@ -262,6 +314,9 @@ func (c *cmd) wakePilots(ctx context.Context) error {
 }
 
 func (c *cmd) wake(ctx context.Context, repo string, p task.Pilot) error {
+	if err := c.guardRepo(ctx, repo, nil); err != nil { // a stale pilot keyed to ~
+		return err
+	}
 	cfg, err := c.cfg.For(repo)
 	if err != nil {
 		return err

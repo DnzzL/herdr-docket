@@ -128,7 +128,11 @@ export default class Docket extends View {
       // the captain from before spaces: its pane says which space it runs in
       const old = p.captain && panes().find((x) => x.terminal === (p.machine ? `${p.machine}/${p.captain}` : p.captain));
       const home = old && spaces().find((s) => s.tabs.some((t) => t.id === old.tab));
-      const r = await docket(["captain", "--repo", p.repo, "--space", this.space()?.id ?? "", "--claim", home?.id ?? ""], { on: p.machine || null, timeout: 60000 })
+      // where the space's terminals are: docket names the one repo they share, if any
+      const tabs = new Set((this.space()?.tabs ?? []).map((t) => t.id));
+      const hints = panes().filter((x) => tabs.has(x.tab)).map((x) => terminals().find((t) => t.address === x.terminal)?.cwd).filter(Boolean)
+        .flatMap((d) => ["--hint", d]);
+      const r = await docket(["captain", "--repo", p.repo, "--space", this.space()?.id ?? "", "--claim", home?.id ?? "", ...hints], { on: p.machine || null, timeout: 60000 })
         .catch((e) => ({ code: 1, stderr: String(e) }));
       if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
       const term = p.machine ? `${p.machine}/${r.stdout.trim()}` : r.stdout.trim();
