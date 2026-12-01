@@ -66,7 +66,7 @@ docket add "Use it in the portal" --start auto --after FP-12,FP-13   # starts on
 docket add "Portal API" --base feat/portal   # branch from, rebase on and accept into feat/portal (must exist)
 docket ls                       # this repo's tasks, under a "repo DIR" line (--all: every repo)
                                 # outside git, with no tasks there: "no repo here: use --repo DIR or --all"
-                                # "[needs you: accept|closed|newer|failed|idle]" ends a line that waits on you
+                                # "[needs you: accept|closed|newer|failed|idle|reply]" ends a line that waits on you
 docket show FP-12               # state, status, findings, proof
 docket accept FP-12             # merge into the base branch, remove the worktree
 docket reject FP-12 "also handle the empty list"
@@ -163,6 +163,8 @@ Captain tab) to a terminal that has a parent. Each run, `tick`:
   `idle_after`: `ls` and `show` say "needs you: idle", an event and a
   notification go out, and the captain's autopilot is woken. The worker
   speaking or working again clears it;
+- a worker stuck on a decision sets its status to "needs you: <question and
+  options>": `ls` and `show` say "needs you: reply" until its next status;
 - flags a running or ready task whose pull request (read with `gh`) was merged
   or closed by someone else: "needs you: accept" or "needs you: closed", and
   an event `pr-merged` or `pr-closed`; a merged one whose branch holds more

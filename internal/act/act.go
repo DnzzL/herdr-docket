@@ -693,6 +693,7 @@ Report with docket (already set up for you):
 - At the start and at each step: %[1]s status "<what you're doing now, at most 40 characters>"
 - docket types its messages into your input line: ignore any draft text already there.
 - If something blocks you or the task is unclear: set your status to why, ask in this chat and wait.
+- Blocked on a decision only the person can make: set your status to "needs you: <question and numbered options>", then ask in this chat and wait.
 - Run the project's checks before you say you're done.
 - If you change what people see: screenshot it before and after, from a local or preview run, never production, and put both in the proof. If you can't, say why under "Not proven".%[2]s
 - When done, write .docket/proof.md in your folder, in Markdown: what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked.
@@ -739,6 +740,7 @@ blocker: breaks or loses people's work, or unsafe. major: someone would hit it, 
 If .docket/shape.md sits next to the proof, check it matches the diff: a shape that misstates the change is major.
 The worker must fix: %[3]s.
 Don't re-raise a finding already fixed: check each against the current diff before you report it.
+A destructive operation (delete, force, overwrite) must fail closed when unsure, and its test enumerates the states. Flag a guard that covers only some callers.
 Then end the review with: %[1]s verdict pass|fail
 `, a.Docket, t.Proof, strings.Join(a.Cfg.Review.MustFix, ", "), earlier(t, a.Docket))
 	if s := strings.TrimSpace(a.Cfg.Review.Rules); s != "" {
@@ -806,6 +808,10 @@ workers do, one per task, each in its own git worktree, started and reviewed by 
   --start next puts it first, no --start keeps it as an idea the person starts later.
   --agent pi|claude|codex --model <m> only when the task calls for one.
   Write titles and prompts in English, whatever language the person uses.
+- A bug task cites the values you read from the live state (read-only commands, logs) before you write it; its prompt says what was observed.
+- A reviewer finding that is another path to a hazard found in an earlier round (the 2nd of the same class): reject asking for
+  the fix at the single choke point every caller goes through, failing closed, with a table-driven test over all states.
+  Do not reject finding by finding.
 - Stack tasks that belong together. When 2+ tasks touch the same code, or the person imposes an order, propose it
   before adding: the order (--after <id>, so each starts once the one before is accepted) and, for a set of tasks
   that ship as one feature, a shared feature branch (git branch <feature> from the default branch, then

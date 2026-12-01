@@ -374,3 +374,37 @@ func TestTickDoesNotWakeAStalePilotKeyedToHome(t *testing.T) {
 		t.Fatalf("a stale pilot started a captain:\n%s", e.hcLog())
 	}
 }
+
+func TestBriefsCarryTheRetroRules(t *testing.T) {
+	e := newEnv(t)
+	e.ok(nil, "captain", "--repo", e.repo)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	log := e.hcLog()
+	for _, want := range []string{
+		"values you read from the live state",          // captain (a)
+		"single choke point every caller goes through", // captain (b)
+		"Do not reject finding by finding",
+		"fail closed when unsure, and its test enumerates the states", // reviewer (c)
+		"a guard that covers only some callers",
+		`"needs you: <question and numbered options>"`, // worker (d)
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("briefs lack %q", want)
+		}
+	}
+}
+
+func TestAWorkerStatusNeedsYouIsAReplyNeedsYou(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(nil, "tick")
+	e.ok(worker(id), "status", "needs you: 1) A 2) B?")
+	if tk := e.show(id); tk.NeedsYou == nil || *tk.NeedsYou != "reply" {
+		t.Fatalf("got %v, want reply", tk.NeedsYou)
+	}
+	e.ok(worker(id), "status", "working")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("after another status: %q", *tk.NeedsYou)
+	}
+}

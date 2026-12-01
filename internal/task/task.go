@@ -140,6 +140,9 @@ type Task struct {
 // PRStates are the values PRState can hold besides "" (open or unknown).
 var PRStates = []string{"merged", "newer", "closed"}
 
+// AskPrefix starts a status in which a worker asks the person a question.
+const AskPrefix = "needs you:"
+
 // NeedsYou says why the person must act on the task, or "" when nothing waits
 // on them. An agent waiting for a reply is herdr's to know, not docket's.
 // A pull request merged or closed behind a live task's back is the person's
@@ -161,6 +164,9 @@ func (t Task) NeedsYou() string {
 	case Failed:
 		return "failed"
 	case Running:
+		if strings.HasPrefix(t.Status, AskPrefix) {
+			return "reply"
+		}
 		if t.Idle {
 			return "idle"
 		}

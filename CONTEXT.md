@@ -48,8 +48,8 @@ keeps a copy outside the worktree.
 A task waiting on the person, with its reason: `accept` (ready: green, good
 news; also a running task whose pull request was merged), `newer` (its merged pull request lacks commits the branch holds: red), `closed` (a running or
 ready task whose pull request was closed unmerged: red), `failed` (red), `idle` (running, but its worker has stopped for
-`idle_after`: red), or `reply` (its agent waits for an answer: red, known to
-the panel from herdr, not to docket).
+`idle_after`: red), or `reply` (its agent waits for an answer: red; docket sees it when the
+worker's status starts with "needs you:", the panel also from herdr).
 
 **Tick**:
 Recovery: it fails tasks whose agent has ended and starts queued tasks in free
