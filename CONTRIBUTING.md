@@ -13,7 +13,7 @@ agent transcripts belong elsewhere. Open an issue before a large PR.
 ## Working on it
 
 ```bash
-go build -o ~/.local/bin/docket ./cmd/docket && go test -race ./...
+make install && go test -race ./...
 go vet ./... && gofmt -l .          # both must be clean; CI enforces them
 herdr-app check mod/docket          # after any change to the panel
 ```

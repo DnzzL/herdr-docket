@@ -40,7 +40,7 @@ running/review ──agent ended (tick)──▶ failed ──start──▶ que
 ## Install
 
 ```bash
-go install github.com/DnzzL/herdr-docket/cmd/docket@latest   # or: go build -o ~/.local/bin/docket ./cmd/docket
+go install github.com/DnzzL/herdr-docket/cmd/docket@latest   # or, from a clone: make install   (PREFIX=… to move it)
 for m in docket docket-artifacts docket-tabs; do ln -s "$PWD/mod/$m" ~/.config/herdr-app/mods/$m; done
 ln -s "$PWD/layouts/docket.json" ~/.config/herdr-app/layouts/docket.json
 herdr-app do layout.switch '{"name":"docket"}'   # Files · Changes · Tasks · Proofs · Automations on the right
