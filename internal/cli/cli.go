@@ -57,7 +57,8 @@ const usage = `docket - tasks worked by coding agents in herdr
   autopilot note "<progress>"                          (captain)
   settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
   agents [--json]                                      the agents, their models and efforts
-  events [--repo DIR] [--follow]                       one line per transition; --follow: only new ones, until stopped
+  events [--repo DIR] [--follow] [--only STATE[,STATE]]  one line per transition; --follow: only new ones, until stopped;
+                                                       --only: just those targets (queued running review ready done failed cancelled idle)
   notify "<one line>" [--repo DIR]                     tell the person, through notify.command
   --on MACHINE <command>   run the command on another herdr machine
 
@@ -1280,14 +1281,29 @@ func (c *cmd) notifyCmd(ctx context.Context, args []string) error {
 	return a.Notify(ctx, filepath.Base(dir)+": needs you", oneLine(pos[0]))
 }
 
+// eventTargets are the values an event's To takes: every state a task moves
+// into, plus the "idle" pseudo-transition (ADR 0008).
+var eventTargets = []string{"queued", "running", "review", "ready", "done", "failed", "cancelled", "idle"}
+
 // events prints the repo's transitions, one line each: task, from → to, round,
 // reason. With --follow it prints only the ones to come, until stopped.
 func (c *cmd) events(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("events", flag.ContinueOnError)
 	repo := fs.String("repo", "", "")
 	follow := fs.Bool("follow", false, "")
-	if _, err := parse(fs, args, 0, "only --repo DIR and --follow"); err != nil {
+	only := fs.String("only", "", "")
+	if _, err := parse(fs, args, 0, "only --repo DIR, --follow and --only STATE[,STATE]"); err != nil {
 		return err
+	}
+	var targets []string
+	for _, s := range strings.Split(*only, ",") {
+		if s == "" {
+			continue
+		}
+		if !slices.Contains(eventTargets, s) {
+			return usagef("events: --only %q: not a transition target (%s)", s, strings.Join(eventTargets, ", "))
+		}
+		targets = append(targets, s)
 	}
 	dir, err := c.repoRoot(ctx, *repo)
 	if err != nil {
@@ -1305,8 +1321,11 @@ func (c *cmd) events(ctx context.Context, args []string) error {
 			return err
 		}
 		for _, e := range evs {
-			fmt.Fprintf(c.out, "%s %s %s→%s r%d %s\n", e.At, e.Task, e.From, e.To, e.Round, e.Reason)
 			after = e.ID
+			if len(targets) > 0 && !slices.Contains(targets, e.To) {
+				continue
+			}
+			fmt.Fprintf(c.out, "%s %s %s→%s r%d %s\n", e.At, e.Task, e.From, e.To, e.Round, e.Reason)
 		}
 		if !*follow {
 			return nil

@@ -370,3 +370,25 @@ func TestAcceptFailsClosedForEveryStoredPRState(t *testing.T) {
 		})
 	}
 }
+
+func TestEventsOnlyKeepsTheNamedTargets(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "verdict", "pass")
+	e.ok(nil, "accept", id)
+
+	if got := strings.Join(e.events("--only", "ready,done"), "\n"); got !=
+		"FP-1 review→ready r1 review passed\nFP-1 ready→done r1 accepted" {
+		t.Fatalf("--only ready,done:\n%s", got)
+	}
+	if got := e.events("--only", "failed"); len(got) != 0 {
+		t.Fatalf("--only failed printed %q, want nothing", got)
+	}
+	if len(e.events()) != 4 {
+		t.Fatal("default must print every transition")
+	}
+	if _, errs, code := e.run(nil, "events", "--repo", e.repo, "--only", "ready,bogus"); code == 0 || !strings.Contains(errs, `"bogus"`) {
+		t.Fatalf("unknown state: exit %d, %q", code, errs)
+	}
+}
