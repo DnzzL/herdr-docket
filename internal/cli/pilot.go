@@ -231,8 +231,8 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 	}
 	if r, err := c.resolveRepo(ctx, dir, hints, *focus); err == nil {
 		dir = r
-	} else if verb == "on" {
-		return err
+	} else if verb == "on" || len(hints) > 0 || *focus != "" {
+		return err // ambiguous terminals: show must not name a repo the captain refuses
 	}
 	var p task.Pilot
 	err = c.st.Do(ctx, func(x *store.Tx) error {

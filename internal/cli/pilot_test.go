@@ -332,6 +332,14 @@ func TestCaptainInHomeResolvesFromTheSpacesTerminals(t *testing.T) {
 		t.Errorf("autopilot focus: %s", got)
 	}
 
+	// ambiguous terminals: show, toggle and captain all refuse, none names the folder
+	for _, args := range [][]string{{"autopilot", "--json"}, {"autopilot", "on"}, {"captain"}} {
+		a := append(append([]string{}, args...), "--repo", other, "--hint", project, "--hint", plain, "--focus", home)
+		if _, errs, code := e.run(nil, a...); code == 0 || !strings.Contains(errs, "several projects") {
+			t.Errorf("%v: %d %q", args, code, errs)
+		}
+	}
+
 	// a usable folder is used as today: outside git, and a repo subfolder → root
 	e.ok(nil, "captain", "--space", "sp-plain", "--repo", e.repo)
 	if cwd() != realpath(t, e.repo) {

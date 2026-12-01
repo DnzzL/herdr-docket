@@ -105,7 +105,7 @@ export default class Docket extends View {
   pilotRow(t) {
     const p = this.pilot;
     if (!p || this.scope !== "space") return null;
-    const args = (verb) => ["autopilot", verb, "--repo", p.repo];
+    const args = (verb) => ["autopilot", verb, "--repo", p.repo, ...this.cwdArgs()];
     const row = v_flex().gap(6).pt(2)
       .child(h_flex().gap(6).items_center()
         .child(this.chip("dk-pilot", p.on ? "● Autopilot on" : "○ Autopilot off", p.on,
@@ -116,7 +116,7 @@ export default class Docket extends View {
     return row
       .child(h_flex().gap(6)
         .child(Input.new(this.direction).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
-        .child(this.button("dk-dir", "Set", false, (_e, cx) => this.act(cx, p.machine, ["autopilot", "on", "--repo", p.repo, "--direction", this.direction.value().trim() || " "]), t)))
+        .child(this.button("dk-dir", "Set", false, (_e, cx) => this.act(cx, p.machine, ["autopilot", "on", "--repo", p.repo, ...this.cwdArgs(), "--direction", this.direction.value().trim() || " "]), t)))
       .child(div().text_size(11.5).text_color(t.dim).truncate()
         .child([`every ${p.every}`, p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")));
   }
@@ -414,7 +414,7 @@ export default class Docket extends View {
     const cwd = (x) => terminals().find((t) => t.address === x.terminal)?.cwd;
     const mine = panes().filter((x) => tabs.has(x.tab));
     const f = focused();
-    const focus = mine.find((x) => x.tab === f?.tab) ?? mine.find((x) => x.terminal === f?.terminal);
+    const focus = mine.find((x) => x.terminal === f?.terminal) ?? mine.find((x) => x.tab === f?.tab);
     return [...mine.map(cwd).filter(Boolean).flatMap((d) => ["--hint", d]), ...(focus && cwd(focus) ? ["--focus", cwd(focus)] : [])];
   }
 
