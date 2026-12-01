@@ -4,6 +4,9 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
+- `docket events --only STATE[,STATE]` prints only transitions into those states.
+- `docket send` refuses a task that is ready or done; for ready, use `docket reject`.
+- `make install` replaces the binary without overwriting it (macOS kills an overwritten one).
 - `docket add --base BRANCH`: the task starts from, rebases on and is accepted
   into that branch. The captain proposes `--after` and a shared feature branch
   when tasks touch the same code or have an order.

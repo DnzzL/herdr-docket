@@ -71,7 +71,7 @@ docket show FP-12               # state, status, findings, proof
 docket accept FP-12             # merge into the base branch, remove the worktree
 docket reject FP-12 "also handle the empty list"
 docket start FP-13 --next       # a todo or failed task, ahead of the queue
-docket send FP-12 "use the v2 endpoint"   # type into its worker's terminal (--reviewer: its reviewer's)
+docket send FP-12 "use the v2 endpoint"   # type into its worker's terminal (--reviewer: its reviewer's); refused on ready/done: use reject
 docket cancel FP-14             # stops its agents, removes its worktree (kept if it has uncommitted changes)
 ```
 
@@ -143,6 +143,7 @@ can tail with a Monitor:
 ```bash
 docket events [--repo DIR]             # every transition so far
 docket events [--repo DIR] --follow    # only the ones to come, until stopped
+docket events --follow --only ready,failed,idle,done   # just those targets (a Monitor stays quiet on running/review)
 # 2026-11-30T10:02:11Z FP-3 review→running r1 2 must-fix findings sent to the worker
 ```
 
