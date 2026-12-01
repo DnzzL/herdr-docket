@@ -249,6 +249,9 @@ func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
 	if !strings.Contains(got[len(got)-1], "running→pr-merged") {
 		t.Fatalf("events: %v", got)
 	}
+	if only := e.events("--only", "pr-merged"); len(only) != 1 || !strings.Contains(only[0], "running→pr-merged") {
+		t.Fatalf("--only pr-merged: %v", only)
+	}
 	n := len(got)
 	e.ok(nil, "tick")
 	if len(e.events()) != n {

@@ -143,7 +143,7 @@ can tail with a Monitor:
 ```bash
 docket events [--repo DIR]             # every transition so far
 docket events [--repo DIR] --follow    # only the ones to come, until stopped
-docket events --follow --only ready,failed,idle,done   # just those targets (a Monitor stays quiet on running/review)
+docket events --follow --only ready,failed,idle,done,pr-merged,pr-closed,pr-newer   # just those targets (a Monitor stays quiet on running/review)
 # 2026-11-30T10:02:11Z FP-3 review→running r1 2 must-fix findings sent to the worker
 ```
 

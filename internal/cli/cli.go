@@ -58,7 +58,7 @@ const usage = `docket - tasks worked by coding agents in herdr
   settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
   agents [--json]                                      the agents, their models and efforts
   events [--repo DIR] [--follow] [--only STATE[,STATE]]  one line per transition; --follow: only new ones, until stopped;
-                                                       --only: just those targets (queued running review ready done failed cancelled idle)
+                                                       --only: just those targets (queued running review ready done failed cancelled idle pr-merged pr-newer pr-closed)
   notify "<one line>" [--repo DIR]                     tell the person, through notify.command
   --on MACHINE <command>   run the command on another herdr machine
 
@@ -1288,8 +1288,8 @@ func (c *cmd) notifyCmd(ctx context.Context, args []string) error {
 }
 
 // eventTargets are the values an event's To takes: every state a task moves
-// into, plus the "idle" pseudo-transition (ADR 0008).
-var eventTargets = []string{"queued", "running", "review", "ready", "done", "failed", "cancelled", "idle"}
+// into, plus the "idle" and "pr-merged"/"pr-newer"/"pr-closed" pseudo-transitions that tick records.
+var eventTargets = []string{"queued", "running", "review", "ready", "done", "failed", "cancelled", "idle", "pr-merged", "pr-newer", "pr-closed"}
 
 // events prints the repo's transitions, one line each: task, from → to, round,
 // reason. With --follow it prints only the ones to come, until stopped.
