@@ -425,3 +425,47 @@ func TestCaptainRepoExpandsTheHomeShorthand(t *testing.T) {
 		t.Fatalf("captain not started in %s:\n%s", project, e.hcLog())
 	}
 }
+
+type captainRow struct {
+	Repo      string            `json:"repo"`
+	Captain   string            `json:"captain"`
+	State     string            `json:"state"`
+	Spaces    map[string]string `json:"spaces"`
+	Autopilot bool              `json:"autopilot"`
+}
+
+func (e *env) captains() []captainRow {
+	e.t.Helper()
+	var rows []captainRow
+	if err := json.Unmarshal([]byte(e.ok(nil, "captains", "--json")), &rows); err != nil {
+		e.t.Fatal(err)
+	}
+	return rows
+}
+
+func TestCaptainsListsEveryRepoWithItsCaptainState(t *testing.T) {
+	e := newEnv(t)
+	e.add("a task, so the repo is known") // a repo with tasks and no captain yet
+	if rows := e.captains(); len(rows) != 1 || rows[0].Repo != realpath(t, e.repo) && rows[0].Repo != e.repo || rows[0].State != "none" || rows[0].Captain != "" {
+		t.Fatalf("before any captain: %+v", rows)
+	}
+	e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-one")
+	row := e.captains()[0]
+	if row.Captain != "t1" || row.State != "idle" || row.Spaces["sp-one"] != "t1" {
+		t.Fatalf("started: %+v all=%+v", row, e.captains())
+	}
+	os.WriteFile(filepath.Join(e.hc, "busy-t1"), nil, 0o644)
+	if s := e.captains()[0].State; s != "working" {
+		t.Fatalf("busy captain reads %q, want working", s)
+	}
+	os.WriteFile(filepath.Join(e.hc, "dead-t1"), nil, 0o644)
+	if s := e.captains()[0].State; s != "dead" {
+		t.Fatalf("ended captain reads %q, want dead", s)
+	}
+	if n := len(e.captains()); n != 1 {
+		t.Fatalf("a dead captain stays listed once, got %d rows", n)
+	}
+	if got := e.hcLog(); strings.Count(got, "run ") != 1 {
+		t.Fatalf("listing must start nothing:\n%s", got)
+	}
+}

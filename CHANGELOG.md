@@ -4,7 +4,7 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
-- The panel opens a captain in any repo (system folder picker, or a repo with tasks); settings "Applies to" follows that repo. `--repo` expands `~`.
+- `docket captains [--json]` lists every repo with its captain's state, spaces and autopilot. The panel's Captains list uses it: one captain per repo, Focus/Start, an autopilot switch per row, a system folder picker for a new one. Settings "Applies to" follows the selected repo. `--repo` expands `~`.
 - The panel's "After checks" also turns on `pr`, which it needs.
 - `docket events --only STATE[,STATE]` prints only transitions into those states.
 - `docket send` refuses a task that is ready or done; for ready, use `docket reject`.

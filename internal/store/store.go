@@ -206,8 +206,8 @@ func (x *Tx) PutPilot(repo string, p task.Pilot) error {
 	return nil
 }
 
-// Pilots returns every repo whose autopilot is on.
-func (x *Tx) Pilots() (map[string]task.Pilot, error) {
+// AllPilots returns every repo that has a pilot record: its captains, on or off.
+func (x *Tx) AllPilots() (map[string]task.Pilot, error) {
 	rows, err := x.tx.QueryContext(x.ctx, `SELECT repo, data FROM pilots`)
 	if err != nil {
 		return nil, fmt.Errorf("store: pilots: %v", err)
@@ -224,11 +224,20 @@ func (x *Tx) Pilots() (map[string]task.Pilot, error) {
 		if err := json.Unmarshal(data, &p); err != nil {
 			return nil, fmt.Errorf("store: decode pilot %s: %v", repo, err)
 		}
-		if p.On {
-			out[repo] = p
-		}
+		out[repo] = p
 	}
 	return out, rows.Err()
+}
+
+// Pilots returns every repo whose autopilot is on.
+func (x *Tx) Pilots() (map[string]task.Pilot, error) {
+	all, err := x.AllPilots()
+	for repo, p := range all {
+		if !p.On {
+			delete(all, repo)
+		}
+	}
+	return all, err
 }
 
 // Now is the transaction's clock, in RFC 3339.

@@ -91,11 +91,15 @@ says so, and you switch that worktree away first.
 The captain proposes both up front when 2+ tasks touch the same code or an
 order is imposed, and asks you before it stacks.
 
-Or ask the captain. To open one in another repo, choose its folder (system picker) or pick a repo that already has tasks in the panel's "Captain in" row; Settings then apply to it: that repo's own captain, as a tab here. The panel's Captain button opens it as the space's first
-tab, named Captain, and starts it if none runs in that space; each space on a
-repo keeps its own captain. `docket captain` does the same from a shell and prints its terminal;
-the panel passes the space's id with `--space ID`, and without it you get
-the repo's first captain. The captain turns what you ask
+Or ask the captain. The panel's **Captains** list shows one captain per repo,
+wherever it runs: every repo that has a captain or tasks, its state (working,
+blocked, idle, dead), an autopilot switch, and Focus (or Start, when none
+runs). Focus brings a running captain up, in whichever space it lives. Click a
+row to select the repo: its direction shows under it and Settings → "Only
+<repo>" apply to it. "New captain in folder…" uses the system folder picker.
+`docket captains [--json]` prints the same list; `docket captain --repo DIR`
+starts or finds a repo's captain and prints its terminal (`--space ID` keeps one
+per herdr space, which the panel no longer does). The captain turns what you ask
 for into tasks and never writes code itself.
 
 The project is where you are; the space's folder is only a default. `docket

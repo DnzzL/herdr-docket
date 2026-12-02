@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -446,4 +447,77 @@ Your last note: %s
 Rules:
 %s`, strings.Join(reasons, ", "), dir,
 		count[task.Running], count[task.Review], count[task.Queued], count[task.Todo], who, progress, rules)
+}
+
+// captainRow is one repo's captain as `docket captains` prints it.
+type captainRow struct {
+	Repo      string            `json:"repo"`
+	Captain   string            `json:"captain"`
+	State     string            `json:"state"` // working, blocked, idle, dead, none, unknown
+	Spaces    map[string]string `json:"spaces"`
+	Autopilot bool              `json:"autopilot"`
+}
+
+// captains lists every repo that has tasks or a pilot, with the state of the
+// captain autopilot wakes. It only reads: nothing is started.
+func (c *cmd) captains(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("captains", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "")
+	if _, err := parse(fs, args, 0, "no positional arguments"); err != nil {
+		return err
+	}
+	var tasks []task.Task
+	var pilots map[string]task.Pilot
+	if err := c.st.Do(ctx, func(x *store.Tx) (err error) {
+		if tasks, err = x.List(""); err != nil {
+			return err
+		}
+		pilots, err = x.AllPilots()
+		return err
+	}); err != nil {
+		return err
+	}
+	// One row per real folder: a symlinked path and its target are one repo.
+	real := func(r string) string {
+		if p, err := filepath.EvalSymlinks(r); err == nil {
+			return p
+		}
+		return r
+	}
+	repos := map[string]string{} // real path → the path to show
+	for _, t := range tasks {
+		repos[real(t.Repo)] = t.Repo
+	}
+	pil := map[string]task.Pilot{}
+	for r, p := range pilots {
+		repos[real(r)], pil[real(r)] = r, p
+	}
+	rows := []captainRow{}
+	for _, key := range slices.Sorted(maps.Keys(repos)) {
+		repo, p := repos[key], pil[key]
+		row := captainRow{Repo: repo, Captain: p.Captain, State: "none", Spaces: p.Captains, Autopilot: p.On}
+		if p.Captain != "" {
+			row.State = "unknown"
+			if a, err := c.actFor(repo); err == nil {
+				if alive, agent, err := a.Agent(ctx, p.Captain); err == nil {
+					switch {
+					case !alive:
+						row.State = "dead"
+					case agent == "working" || agent == "blocked":
+						row.State = agent
+					default:
+						row.State = "idle"
+					}
+				}
+			}
+		}
+		rows = append(rows, row)
+	}
+	if *asJSON {
+		return json.NewEncoder(c.out).Encode(rows)
+	}
+	for _, r := range rows {
+		fmt.Fprintf(c.out, "%-8s %-4s %s\n", r.State, r.Captain, r.Repo)
+	}
+	return nil
 }

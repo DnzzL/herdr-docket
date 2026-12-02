@@ -53,6 +53,7 @@ const usage = `docket - tasks worked by coding agents in herdr
   accept <id> | reject <id> "<feedback>" | cancel <id>
   tick
   captain [--repo DIR]
+  captains [--json]                                    every repo with its captain: state, spaces, autopilot
   autopilot [on|off] [--repo DIR] [--every 60m] [--direction "…"] [--json]
   autopilot note "<progress>"                          (captain)
   settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
@@ -198,6 +199,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.tick(ctx, rest)
 	case "captain":
 		return c.captain(ctx, rest)
+	case "captains":
+		return c.captains(ctx, rest)
 	case "autopilot":
 		return c.autopilot(ctx, rest)
 	case "settings":
