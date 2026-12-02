@@ -2,7 +2,7 @@
 // task's machine; this mod keeps no task state of its own.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
-import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings } from "herdr";
+import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings, pickFolder } from "herdr";
 
 // The app and non-interactive ssh run with a bare PATH: look for docket where it is installed.
 const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "${DOCKET_BIN:-docket}" "$@"', "docket", ...args], opts);
@@ -62,8 +62,8 @@ export default class Docket extends View {
     this.prefs = null;      // the settings view, when open
     this.agents = [];       // docket agents: [{name, models, model, efforts}]
     this.dropdown = null;   // id of the open dropdown
+    this.chosenRepo = "";   // the repo the person picked for the captain: settings apply to it, not the space folder
     this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
-    this.captainIn = InputState.new({ placeholder: "Captain in another repo: ~/Projects/…" });
     if (checking()) return;
     this.refresh(cx);
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
@@ -138,19 +138,23 @@ export default class Docket extends View {
         .child([p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")));
   }
 
-  // A captain in any repo, not only the one this space resolves to: a typed
-  // path or one of the repos that already have tasks. The repo's own captain
-  // (no space), opened as a tab here.
+  // A captain in any repo, not only the one this space resolves to: pick a
+  // folder in the system's own picker, or one of the repos that already have
+  // tasks. The repo's own captain (no space), opened as a tab here. The picker
+  // browses this computer, so a remote space offers only its known repos.
   captainPicker(t) {
     const here = this.space()?.machine ?? "";
-    const known = [...new Set(this.tasks.filter((x) => x.machine === here).map((x) => x.repo))].slice(0, 6);
-    const open = (cx, repo) => repo && this.openCaptainIn(cx, repo, here);
-    return v_flex().gap(6).pt(6)
-      .child(h_flex().gap(6)
-        .child(Input.new(this.captainIn).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
-        .child(this.button("dk-captain-in", "Open", false, (_e, cx) => open(cx, this.captainIn.value().trim()), t)))
-      .when(known.length > 0, (el) => el.child(h_flex().gap(4).flex_wrap().children(known.map((repo, i) =>
-        this.chip(`dk-captain-repo-${i}`, repo.split("/").pop(), false, (_e, cx) => open(cx, repo), t)))));
+    const known = [...new Set([this.chosenRepo, ...this.tasks.filter((x) => x.machine === here).map((x) => x.repo)].filter(Boolean))].slice(0, 5);
+    const open = (cx, repo) => { if (repo) { this.chosenRepo = repo; this.openCaptainIn(cx, repo, here); } };
+    const choose = (cx) => pickFolder({ prompt: "Open captain" })
+      .then((dir) => open(cx, dir))
+      .catch((e) => { this.message = String(e.message ?? e); cx.notify(); });
+    // the chosen repo is the one settings apply to: click it again to go back to the space's own
+    const click = (repo) => (_e, cx) => repo === this.chosenRepo ? (this.chosenRepo = "", cx.notify()) : open(cx, repo);
+    return h_flex().gap(4).flex_wrap().items_center().pt(6)
+      .child(div().text_size(11.5).text_color(t.dim).mr(4).child("Captain in"))
+      .children(known.map((repo, i) => this.chip(`dk-captain-repo-${i}`, repo.split("/").pop(), repo === this.chosenRepo, click(repo), t)))
+      .when(here === "", (el) => el.child(this.button("dk-captain-pick", "Choose folder…", false, (_e, cx) => choose(cx), t)));
   }
 
   openCaptainIn(cx, repo, machine) {
@@ -226,7 +230,7 @@ export default class Docket extends View {
 
   openPrefs(cx, scope) {
     const sp = this.space();
-    this.prefs = { scope, repo: sp?.folder ?? "", machine: sp?.machine ?? "", rows: null, inputs: {} };
+    this.prefs = { scope, repo: this.chosenRepo || sp?.folder || "", machine: sp?.machine ?? "", rows: null, inputs: {} };
     this.message = "";
     this.loadAgents(cx, this.prefs.machine);
     this.loadPrefs(cx);
@@ -361,7 +365,7 @@ export default class Docket extends View {
         .child(this.chip("dk-ps-all", "Everywhere", p.scope === "everywhere", (_e, cx) => this.openPrefs(cx, "everywhere"), t))
         .when(Boolean(p.repo), (el) => el.child(this.chip("dk-ps-repo", `Only ${p.repo.split("/").pop()}`, p.scope === "repo", (_e, cx) => this.openPrefs(cx, "repo"), t))))
       .child(div().pt(6).text_size(11.5).text_color(t.dim).child(p.scope === "repo"
-        ? "What you set here wins over Everywhere, for this repo only."
+        ? `What you set here wins over Everywhere, for ${p.repo} only.`
         : "Every repo, unless a repo sets its own. Agent commands and notifications stay in ~/.config/docket/config.toml."))
       .when(Boolean(this.message), (el) => el.child(div().pt(8).text_size(12).text_color(t.blocked).child(short(this.message))));
     if (!p.rows) return body.child(div().pt(12).text_color(t.dim).child("Loading…"));
