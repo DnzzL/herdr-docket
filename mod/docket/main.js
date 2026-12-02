@@ -63,6 +63,7 @@ export default class Docket extends View {
     this.agents = [];       // docket agents: [{name, models, model, efforts}]
     this.dropdown = null;   // id of the open dropdown
     this.selected = "";     // the repo the person clicked in Captains: its direction and Settings follow it, not the space folder
+    this.captainsOpen = true;     // the Captains section, folded or not
     this.showAllCaptains = false; // Captains: also the repos with no running captain
     this.captains = [];     // docket captains, every machine's, each with .machine set
     this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
@@ -169,8 +170,15 @@ export default class Docket extends View {
         : null;
       return v_flex().child(head).when(Boolean(detail), (el) => el.child(detail));
     };
+    const running = all.filter(live).length;
+    const headRow = h_flex().id("dk-cap-fold").gap(6).pb(2).items_center().cursor_pointer()
+      .on_click((_e, cx) => { this.captainsOpen = !this.captainsOpen; cx.notify(); })
+      .child(div().text_size(11.5).text_color(t.muted).child(this.captainsOpen ? "⌄" : "›"))
+      .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("CAPTAINS"))
+      .child(div().text_size(11.5).text_color(t.dim).child(running ? `${running} running` : "none running"));
+    if (!this.captainsOpen) return v_flex().pt(8).child(headRow);
     return v_flex().gap(2).pt(8)
-      .child(div().pb(2).text_size(11.5).font_semibold().text_color(t.muted).child("CAPTAINS"))
+      .child(headRow)
       .when(!this.pilot && this.pilotWhy && !this.selected, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(short(this.pilotWhy))))
       .children(rows.map(row))
       .when(hidden > 0 || this.showAllCaptains, (el) => el.child(div().id("dk-cap-more").pt(2).text_size(11.5).text_color(t.accent).cursor_pointer()
