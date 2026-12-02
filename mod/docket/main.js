@@ -63,6 +63,7 @@ export default class Docket extends View {
     this.agents = [];       // docket agents: [{name, models, model, efforts}]
     this.dropdown = null;   // id of the open dropdown
     this.selected = "";     // the repo the person clicked in Captains: its direction and Settings follow it, not the space folder
+    this.showAllCaptains = false; // Captains: also the repos with no running captain
     this.captains = [];     // docket captains, every machine's, each with .machine set
     this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
     if (checking()) return;
@@ -132,12 +133,17 @@ export default class Docket extends View {
     const sp = this.space();
     const here = sp?.machine ?? "";
     const cur = this.selected || this.pilot?.repo || "";
-    const rows = this.captains.filter((c) => c.machine === here);
-    if (cur && !rows.some((c) => c.repo === cur)) rows.unshift({ repo: cur, captain: "", state: "none", autopilot: false, machine: here });
+    const all = this.captains.filter((c) => c.machine === here);
+    if (cur && !all.some((c) => c.repo === cur)) all.unshift({ repo: cur, captain: "", state: "none", autopilot: false, machine: here });
+    // What matters first: a running captain, an autopilot on, or the repo in hand.
+    // The rest (dead or never started) sits behind a toggle so the tasks stay in view.
+    const live = (c) => c.state !== "none" && c.state !== "dead" && c.state !== "unknown";
+    const matters = (c) => live(c) || c.autopilot || c.repo === cur;
+    const rows = this.showAllCaptains ? all : all.filter(matters);
+    const hidden = all.length - all.filter(matters).length;
     const dot = { working: t.ansi2, blocked: t.blocked, idle: t.muted };
     const row = (c, i) => {
       const on = c.repo === cur;
-      const live = c.state !== "none" && c.state !== "dead" && c.state !== "unknown";
       const head = h_flex().id(`dk-cap-${i}`).gap(8).items_center().px(6).py(5).rounded(7).cursor_pointer()
         .bg(on ? t.selected : t.surface).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { this.selected = c.repo === this.selected ? "" : c.repo; this.pilot = null; this.loadPilot().then(() => cx.notify()); cx.notify(); })
@@ -145,19 +151,21 @@ export default class Docket extends View {
         .child(v_flex().flex_1().min_w_0()
           .child(div().text_size(13).font_semibold().truncate().child(c.repo.split("/").pop()))
           .child(div().text_size(11).text_color(t.dim).truncate().child(`${c.state === "none" ? "no captain" : c.state}${c.autopilot ? " · autopilot" : ""}`)))
+        .child(div().text_size(11).text_color(c.autopilot ? t.ansi2 : t.dim).child("Autopilot"))
         .child(h_flex().id(`dk-cap-pilot-${i}`).w(30).h(16).p(2).rounded(8).items_center().border_1().cursor_pointer()
           .border_color(c.autopilot ? t.ansi2 : t.input).bg(c.autopilot ? t.ansi2 : t.surface).when(c.autopilot, (el) => el.justify_end())
           .on_click((_e, cx) => { this.act(cx, here, ["autopilot", c.autopilot ? "off" : "on", "--repo", c.repo]); })
           .child(div().w(10).h(10).rounded(5).bg(c.autopilot ? t.background : t.muted)))
-        .child(this.button(`dk-cap-open-${i}`, live ? "Focus" : "Start", false, (_e, cx) => this.openCaptain(cx, c.repo, here), t));
+        .child(this.button(`dk-cap-open-${i}`, live(c) ? "Focus" : "Start", false, (_e, cx) => this.openCaptain(cx, c.repo, here), t));
       const p = this.pilot;
-      const detail = on && p && p.repo === c.repo && c.autopilot
+      const detail = this.selected === c.repo && p && p.repo === c.repo // open only on a click: keeps the tasks in view
         ? v_flex().gap(6).px(6).pb(4)
+          .child(div().text_size(11.5).text_color(t.dim).child(`Autopilot wakes this captain every ${p.every} to work the board toward its direction. Change the interval in Settings.`))
           .child(h_flex().gap(6)
             .child(Input.new(this.direction).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
-            .child(this.button("dk-dir", "Set", false, (_e, cx) => this.act(cx, here, ["autopilot", "on", "--repo", c.repo, "--direction", this.direction.value().trim() || " "]), t)))
+            .child(this.button("dk-dir", "Set direction", false, (_e, cx) => this.act(cx, here, ["autopilot", "on", "--repo", c.repo, "--direction", this.direction.value().trim() || " "]), t)))
           .child(div().text_size(11.5).text_color(t.dim).truncate()
-            .child([`wakes every ${p.every}`, p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")))
+            .child([p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")))
         : null;
       return v_flex().child(head).when(Boolean(detail), (el) => el.child(detail));
     };
@@ -165,6 +173,9 @@ export default class Docket extends View {
       .child(div().pb(2).text_size(11.5).font_semibold().text_color(t.muted).child("CAPTAINS"))
       .when(!this.pilot && this.pilotWhy && !this.selected, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(short(this.pilotWhy))))
       .children(rows.map(row))
+      .when(hidden > 0 || this.showAllCaptains, (el) => el.child(div().id("dk-cap-more").pt(2).text_size(11.5).text_color(t.accent).cursor_pointer()
+        .on_click((_e, cx) => { this.showAllCaptains = !this.showAllCaptains; cx.notify(); })
+        .child(this.showAllCaptains ? "Show fewer" : `${hidden} more repo${hidden > 1 ? "s" : ""}`)))
       .when(here === "", (el) => el.child(div().pt(4).child(this.button("dk-captain-new", "New captain in folder…", false, (_e, cx) =>
         pickFolder({ prompt: "Open captain" })
           .then((dir) => { if (dir) { this.selected = dir; this.pilot = null; this.openCaptain(cx, dir, here); } })
@@ -180,6 +191,11 @@ export default class Docket extends View {
       if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
       const term = machine ? `${machine}/${r.stdout.trim()}` : r.stdout.trim();
       if (panes().some((x) => x.terminal === term)) { run("pane.focus", { terminal: term }); this.refresh(cx); return; }
+      // in the space of that repo (made if none), not wherever the panel is
+      const home = spaces().find((x) => (x.machine ?? "") === (machine || "") && x.folder === repo);
+      if (home) run("space.select", { id: home.id });
+      else run("space.new", { name: repo.split("/").pop(), folder: repo, ...(machine ? { machine } : {}), focus: true });
+      await new Promise((ok) => cx.timer.after(300, () => ok()));
       run("terminal.keep", { terminal: term, place: "tab" });
       const settle = (cx, tries) => cx.timer.after(250, (cx) => {
         const pane = panes().find((x) => x.terminal === term);
