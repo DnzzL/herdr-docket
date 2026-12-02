@@ -2,7 +2,7 @@
 // task's machine; this mod keeps no task state of its own.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
-import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings, pickFolder } from "herdr";
+import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings, home } from "herdr";
 
 // The app and non-interactive ssh run with a bare PATH: look for docket where it is installed.
 const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "${DOCKET_BIN:-docket}" "$@"', "docket", ...args], opts);
@@ -10,7 +10,7 @@ const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.lo
 const GROUPS = [
   ["needs", "Needs you"],
   ["ready", "Ready"],
-  ["running", "Running"],
+  ["running", "Working"],
   ["queued", "Queued"],
   ["todo", "To do"],
   ["done", "Done"],
@@ -57,16 +57,15 @@ export default class Docket extends View {
     this.filter.on("change", (_e, cx) => cx.notify());
     this.feedback = InputState.new({ placeholder: "What should change?" });
     this.form = null;
-    this.pilot = null;      // the focused space's autopilot, from docket
+    this.pilot = null;      // the focused space's autopilot and captain, from docket
     this.pilotWhy = "";     // why this.pilot is null
+    this.pilotEdit = false; // the interval and direction fields are open
+    this.captainWhy = "";   // why the last Captain click could not start one
     this.prefs = null;      // the settings view, when open
     this.agents = [];       // docket agents: [{name, models, model, efforts}]
     this.dropdown = null;   // id of the open dropdown
-    this.selected = "";     // the repo the person clicked in Captains: its direction and Settings follow it, not the space folder
-    this.captainsOpen = true;     // the Captains section, folded or not
-    this.showAllCaptains = false; // Captains: also the repos with no running captain
-    this.captains = [];     // docket captains, every machine's, each with .machine set
     this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
+    this.every = InputState.new({ placeholder: "Every: 60m" });
     if (checking()) return;
     this.refresh(cx);
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
@@ -91,7 +90,6 @@ export default class Docket extends View {
         }
       }));
       this.tasks = lists.flat();
-      await this.loadCaptains(where);
       await this.loadPilot();
       const open = this.openTask();
       if (open) this.loadProof(open, cx); // a new ready brings a new proof
@@ -99,111 +97,97 @@ export default class Docket extends View {
     });
   }
 
-  // The selected repo's autopilot, for its direction and last wake. The
-  // selected repo is the one the person clicked, else the one this space is in.
+  // The project of a space is the repo of its first terminal: the place herdr
+  // names the space after, so what the sidebar says is what docket works on.
+  // The space's own folder is only a fallback; it is frozen at creation.
+  projectDir() {
+    const sp = this.space();
+    if (!sp) return "";
+    const cwd = (x) => terminals().find((t) => t.address === x.terminal)?.cwd;
+    for (const tab of sp.tabs ?? []) {
+      const dir = panes().filter((x) => x.tab === tab.id).map(cwd).find(Boolean);
+      if (dir) return dir;
+    }
+    return sp.folder ?? "";
+  }
+
+  // A project is any folder but the home one: docket finds its repo root itself.
+  hasProject(sp, dir) {
+    return Boolean(dir) && !(!sp?.machine && dir === home());
+  }
+
   async loadPilot() {
     const sp = this.space();
+    const dir = this.projectDir();
     this.pilotWhy = "";
-    const repo = this.selected || sp?.folder;
-    if (!repo) { this.pilot = null; this.pilotWhy = "This space has no folder, so it has no autopilot."; return; }
+    if (!sp || !this.hasProject(sp, dir)) { this.pilot = null; return; }
     try {
-      const r = await docket(["autopilot", "--repo", repo, "--json", ...(this.selected ? [] : this.cwdArgs())], { on: sp?.machine || null, timeout: 10000 });
+      const r = await docket(["autopilot", "--repo", dir, "--space", sp.id, "--json"], { on: sp.machine || null, timeout: 10000 });
       if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `exit ${r.code}`);
       const p = JSON.parse(r.stdout);
+      if (p.unresolved) { this.pilot = null; return; }
       if (!this.pilot || this.pilot.repo !== p.repo || this.pilot.direction !== p.direction) this.direction.set_value(p.direction ?? "");
-      this.pilot = { ...p, machine: sp?.machine ?? "" };
-    } catch (e) { this.pilot = null; this.pilotWhy = `Autopilot unavailable: docket failed: ${String(e.message ?? e)}`; }
+      if (!this.pilot || this.pilot.repo !== p.repo || this.pilot.every !== p.every) this.every.set_value(p.every ?? "");
+      this.pilot = { ...p, machine: sp.machine ?? "" };
+    } catch (e) { this.pilot = null; this.pilotWhy = `Autopilot unavailable: ${String(e.message ?? e)}`; }
   }
 
-  async loadCaptains(where) {
-    const lists = await Promise.all(where.map(async (on) => {
-      try {
-        const r = await docket(["captains", "--json"], { on, timeout: 10000 });
-        if (r.code !== 0) return [];
-        return JSON.parse(r.stdout).map((c) => ({ ...c, machine: on ?? "" }));
-      } catch (e) { return []; }
-    }));
-    this.captains = lists.flat();
-  }
-
-  // One captain per repo, wherever it runs: every repo that has one (or tasks),
-  // its state, an autopilot switch and Focus/Start. Clicking a row selects the
-  // repo: the direction below it and Settings → "Only <repo>" follow it.
-  // Opening one that runs in another space focuses it there.
-  captainsView(t) {
+  // The head of the panel, for the focused space: its project, its captain
+  // (Focus, Start or Retry) and its autopilot (a switch, one line, and the
+  // interval and direction behind "edit").
+  projectBar(t) {
     const sp = this.space();
-    const here = sp?.machine ?? "";
-    const cur = this.selected || this.pilot?.repo || "";
-    const all = this.captains.filter((c) => c.machine === here);
-    if (cur && !all.some((c) => c.repo === cur)) all.unshift({ repo: cur, captain: "", state: "none", autopilot: false, machine: here });
-    // What matters first: a running captain, an autopilot on, or the repo in hand.
-    // The rest (dead or never started) sits behind a toggle so the tasks stay in view.
-    const live = (c) => c.state !== "none" && c.state !== "dead" && c.state !== "unknown";
-    const matters = (c) => live(c) || c.autopilot || c.repo === cur;
-    const rows = this.showAllCaptains ? all : all.filter(matters);
-    const hidden = all.length - all.filter(matters).length;
-    const dot = { working: t.ansi2, blocked: t.blocked, idle: t.muted };
-    const row = (c, i) => {
-      const on = c.repo === cur;
-      const head = h_flex().id(`dk-cap-${i}`).gap(8).items_center().px(6).py(5).rounded(7).cursor_pointer()
-        .bg(on ? t.selected : t.surface).hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => { this.selected = c.repo === this.selected ? "" : c.repo; this.pilot = null; this.loadPilot().then(() => cx.notify()); cx.notify(); })
-        .child(div().w(8).h(8).rounded(4).bg(dot[c.state] ?? t.dim))
-        .child(v_flex().flex_1().min_w_0()
-          .child(div().text_size(13).font_semibold().truncate().child(c.repo.split("/").pop()))
-          .child(div().text_size(11).text_color(t.dim).truncate().child(`${c.state === "none" ? "no captain" : c.state}${c.autopilot ? " · autopilot" : ""}`)))
-        .child(div().text_size(11).text_color(c.autopilot ? t.ansi2 : t.dim).child("Autopilot"))
-        .child(h_flex().id(`dk-cap-pilot-${i}`).w(30).h(16).p(2).rounded(8).items_center().border_1().cursor_pointer()
-          .border_color(c.autopilot ? t.ansi2 : t.input).bg(c.autopilot ? t.ansi2 : t.surface).when(c.autopilot, (el) => el.justify_end())
-          .on_click((_e, cx) => { this.act(cx, here, ["autopilot", c.autopilot ? "off" : "on", "--repo", c.repo]); })
-          .child(div().w(10).h(10).rounded(5).bg(c.autopilot ? t.background : t.muted)))
-        .child(this.button(`dk-cap-open-${i}`, live(c) ? "Focus" : "Start", false, (_e, cx) => this.openCaptain(cx, c.repo, here), t));
-      const p = this.pilot;
-      const detail = this.selected === c.repo && p && p.repo === c.repo // open only on a click: keeps the tasks in view
-        ? v_flex().gap(6).px(6).pb(4)
-          .child(div().text_size(11.5).text_color(t.dim).child(`Autopilot wakes this captain every ${p.every} to work the board toward its direction. Change the interval in Settings.`))
-          .child(h_flex().gap(6)
-            .child(Input.new(this.direction).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
-            .child(this.button("dk-dir", "Set direction", false, (_e, cx) => this.act(cx, here, ["autopilot", "on", "--repo", c.repo, "--direction", this.direction.value().trim() || " "]), t)))
-          .child(div().text_size(11.5).text_color(t.dim).truncate()
-            .child([p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")))
-        : null;
-      return v_flex().child(head).when(Boolean(detail), (el) => el.child(detail));
-    };
-    const running = all.filter(live).length;
-    const headRow = h_flex().id("dk-cap-fold").gap(6).pb(2).items_center().cursor_pointer()
-      .on_click((_e, cx) => { this.captainsOpen = !this.captainsOpen; cx.notify(); })
-      .child(div().text_size(11.5).text_color(t.muted).child(this.captainsOpen ? "⌄" : "›"))
-      .child(div().text_size(11.5).font_semibold().text_color(t.muted).child("CAPTAINS"))
-      .child(div().text_size(11.5).text_color(t.dim).child(running ? `${running} running` : "none running"));
-    if (!this.captainsOpen) return v_flex().pt(8).child(headRow);
-    return v_flex().gap(2).pt(8)
-      .child(headRow)
-      .when(!this.pilot && this.pilotWhy && !this.selected, (el) => el.child(div().text_size(11.5).text_color(t.dim).child(short(this.pilotWhy))))
-      .children(rows.map(row))
-      .when(hidden > 0 || this.showAllCaptains, (el) => el.child(div().id("dk-cap-more").pt(2).text_size(11.5).text_color(t.accent).cursor_pointer()
-        .on_click((_e, cx) => { this.showAllCaptains = !this.showAllCaptains; cx.notify(); })
-        .child(this.showAllCaptains ? "Show fewer" : `${hidden} more repo${hidden > 1 ? "s" : ""}`)))
-      .when(here === "", (el) => el.child(div().pt(4).child(this.button("dk-captain-new", "New captain in folder…", false, (_e, cx) =>
-        pickFolder({ prompt: "Open captain" })
-          .then((dir) => { if (dir) { this.selected = dir; this.pilot = null; this.openCaptain(cx, dir, here); } })
-          .catch((e) => { this.message = String(e.message ?? e); cx.notify(); }), t))));
+    if (!sp) return div();
+    const dir = this.projectDir();
+    if (!this.hasProject(sp, dir)) {
+      return div().text_size(11.5).text_color(t.dim).child("This space is not a project yet: cd into a repo, or open a space on a folder.");
+    }
+    const p = this.pilot;
+    const here = sp.machine ?? "";
+    const term = p?.captain ? (here ? `${here}/${p.captain}` : p.captain) : "";
+    const live = Boolean(term) && terminals().some((x) => x.address === term);
+    const label = this.captainWhy ? "Retry" : live ? "Focus" : "Start";
+    const pilotArgs = (...rest) => ["autopilot", ...rest, "--repo", dir, "--space", sp.id];
+    const summary = !p ? short(this.pilotWhy || "Autopilot: loading…")
+      : p.on ? `Autopilot wakes the captain every ${p.every}${p.direction ? ` toward: ${p.direction}` : ""}`
+        : "Autopilot is off: the captain only works when you talk to it";
+    return v_flex().gap(6)
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w_0().truncate().text_size(13).font_semibold().child(dir.split("/").pop()))
+        .child(this.button("dk-captain", label, false, (_e, cx) => this.openCaptain(cx), t))
+        .when(Boolean(p), (el) => el.child(h_flex().id("dk-pilot").gap(6).items_center().cursor_pointer()
+          .on_click((_e, cx) => this.act(cx, here, pilotArgs(p.on ? "off" : "on")))
+          .child(div().text_size(11.5).text_color(p.on ? t.ansi2 : t.dim).child("Autopilot"))
+          .child(h_flex().w(30).h(16).p(2).rounded(8).items_center().border_1()
+            .border_color(p.on ? t.ansi2 : t.input).bg(p.on ? t.ansi2 : t.surface).when(p.on, (el2) => el2.justify_end())
+            .child(div().w(10).h(10).rounded(5).bg(p.on ? t.background : t.muted))))))
+      .child(h_flex().id("dk-pilot-sum").gap(6).items_center().cursor_pointer()
+        .on_click((_e, cx) => { this.pilotEdit = !this.pilotEdit; cx.notify(); })
+        .child(div().flex_1().min_w_0().truncate().text_size(11.5).text_color(t.dim).child(summary))
+        .when(Boolean(p), (el) => el.child(div().text_size(11.5).text_color(t.accent).child(this.pilotEdit ? "close" : "edit"))))
+      .when(Boolean(p) && this.pilotEdit, (el) => el.child(h_flex().gap(6)
+        .child(Input.new(this.every).w(80).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
+        .child(Input.new(this.direction).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
+        .child(this.button("dk-pilot-set", "Set", false, (_e, cx) => this.act(cx, here,
+          pilotArgs(...(this.every.value().trim() ? ["--every", this.every.value().trim()] : []), "--direction", this.direction.value().trim() || " ")), t))))
+      .when(Boolean(this.captainWhy), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.captainWhy)));
   }
 
-  // A repo's own captain, in a tab here: focused if it already runs (in any
-  // space), else docket starts it. docket prints its terminal.
-  openCaptain(cx, repo, machine) {
+  // The space's own captain, in a tab here: focused if it already runs (the
+  // one its repo had is adopted), else docket starts it. A failure stays on
+  // screen, with Retry.
+  openCaptain(cx) {
+    const sp = this.space();
+    const dir = this.projectDir();
+    if (!sp || !this.hasProject(sp, dir)) return;
+    const machine = sp.machine ?? "";
     cx.spawn(async (cx) => {
-      const r = await docket(["captain", "--repo", repo], { on: machine || null, timeout: 60000 })
+      const r = await docket(["captain", "--repo", dir, "--space", sp.id], { on: machine || null, timeout: 60000 })
         .catch((e) => ({ code: 1, stderr: String(e) }));
-      if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
+      if (r.code !== 0) { this.captainWhy = short((r.stderr || r.stdout).trim().replace(/^docket: /, "")); cx.notify(); return; }
+      this.captainWhy = "";
       const term = machine ? `${machine}/${r.stdout.trim()}` : r.stdout.trim();
       if (panes().some((x) => x.terminal === term)) { run("pane.focus", { terminal: term }); this.refresh(cx); return; }
-      // in the space of that repo (made if none), not wherever the panel is
-      const home = spaces().find((x) => (x.machine ?? "") === (machine || "") && x.folder === repo);
-      if (home) run("space.select", { id: home.id });
-      else run("space.new", { name: repo.split("/").pop(), folder: repo, ...(machine ? { machine } : {}), focus: true });
-      await new Promise((ok) => cx.timer.after(300, () => ok()));
       run("terminal.keep", { terminal: term, place: "tab" });
       const settle = (cx, tries) => cx.timer.after(250, (cx) => {
         const pane = panes().find((x) => x.terminal === term);
@@ -260,7 +244,7 @@ export default class Docket extends View {
 
   openPrefs(cx, scope) {
     const sp = this.space();
-    this.prefs = { scope, repo: this.selected || sp?.folder || "", machine: sp?.machine ?? "", rows: null, inputs: {} };
+    this.prefs = { scope, repo: this.hasProject(sp, this.projectDir()) ? this.projectDir() : "", machine: sp?.machine ?? "", rows: null, inputs: {} };
     this.message = "";
     this.loadAgents(cx, this.prefs.machine);
     this.loadPrefs(cx);
@@ -393,7 +377,7 @@ export default class Docket extends View {
       .child(h_flex().gap(6).pt(8).items_center()
         .child(this.small("Applies to", t))
         .child(this.chip("dk-ps-all", "Everywhere", p.scope === "everywhere", (_e, cx) => this.openPrefs(cx, "everywhere"), t))
-        .when(Boolean(p.repo), (el) => el.child(this.chip("dk-ps-repo", `Only ${p.repo.split("/").pop()}`, p.scope === "repo", (_e, cx) => this.openPrefs(cx, "repo"), t))))
+        .when(Boolean(p.repo), (el) => el.child(this.chip("dk-ps-repo", `This space (${p.repo.split("/").pop()})`, p.scope === "repo", (_e, cx) => this.openPrefs(cx, "repo"), t))))
       .child(div().pt(6).text_size(11.5).text_color(t.dim).child(p.scope === "repo"
         ? `What you set here wins over Everywhere, for ${p.repo} only.`
         : "Every repo, unless a repo sets its own. Agent commands and notifications stay in ~/.config/docket/config.toml."))
@@ -482,19 +466,6 @@ export default class Docket extends View {
     return null; // cancelled
   }
 
-  // Where the person is: docket picks the project from it, the space folder
-  // being only a default (--focus the focused tab's cwd, --hint each cwd of the
-  // space). The toggle and the captain use the resolved p.repo, so they agree.
-  cwdArgs() {
-    const sp = this.space();
-    const tabs = new Set((sp?.tabs ?? []).map((t) => t.id));
-    const cwd = (x) => terminals().find((t) => t.address === x.terminal)?.cwd;
-    const mine = panes().filter((x) => tabs.has(x.tab));
-    const f = focused();
-    const focus = mine.find((x) => x.terminal === f?.terminal) ?? mine.find((x) => x.tab === f?.tab);
-    return [...mine.map(cwd).filter(Boolean).flatMap((d) => ["--hint", d]), ...(focus && cwd(focus) ? ["--focus", cwd(focus)] : [])];
-  }
-
   space() {
     const f = focused();
     return f ? spaces().find((s) => s.id === f.space) : null;
@@ -503,8 +474,9 @@ export default class Docket extends View {
   shown() {
     const q = this.filter.value().trim().toLowerCase();
     const sp = this.scope === "space" ? this.space() : null;
+    const dir = sp ? this.projectDir() : "";
     return this.tasks.filter((t) => {
-      if (sp && ((sp.machine ?? "") !== t.machine || !(sp.folder === t.repo || sp.folder.startsWith(t.repo + "/")))) return false;
+      if (sp && ((sp.machine ?? "") !== t.machine || !dir || !(dir === t.repo || dir.startsWith(t.repo + "/")))) return false;
       return !q || `${t.id} ${t.title} ${t.status}`.toLowerCase().includes(q);
     });
   }
@@ -549,8 +521,8 @@ export default class Docket extends View {
       .child(Input.new(this.filter).h(30).px(9).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5))
       .child(h_flex().gap(4)
         .child(this.chip("dk-space", "This space", this.scope === "space", (_e, cx) => { this.scope = "space"; cx.notify(); }, t))
-        .child(this.chip("dk-all", "All", this.scope === "all", (_e, cx) => { this.scope = "all"; cx.notify(); }, t)))
-      .child(this.captainsView(t))
+        .child(this.chip("dk-all", "All spaces", this.scope === "all", (_e, cx) => { this.scope = "all"; cx.notify(); }, t)))
+      .child(this.projectBar(t))
       .when(Boolean(this.message) && !this.open && !this.form, (el) => el.child(div().text_size(12).text_color(t.blocked).child(short(this.message))))
       .when(Boolean(this.errors[""]), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`docket: ${this.errors[""]}`)));
   }

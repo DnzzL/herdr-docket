@@ -4,7 +4,8 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
-- `docket captains [--json]` lists every repo with its captain's state, spaces and autopilot. The panel's Captains list uses it: one captain per repo, Focus/Start, an autopilot switch per row, a system folder picker for a new one. Settings "Applies to" follows the selected repo. `--repo` expands `~`.
+- A space owns its captain and its autopilot (ADR 0009): `docket captain|autopilot --space ID`, state keyed by (repo, space), adoption of the repo's live captain with its autopilot setting, `DOCKET_SPACE` for a captain's `note`. `docket captains [--json]` lists them by repo and space. `--repo` expands `~`.
+- The panel is rebuilt around the focused space: its project (repo of its first terminal), a Captain button (Focus / Start / Retry with the reason), an Autopilot switch with its interval and direction, tasks grouped by what needs you, Settings "Applies to" Everywhere or this space. The list of repos' captains and the folder picker are gone.
 - The panel's "After checks" also turns on `pr`, which it needs.
 - `docket events --only STATE[,STATE]` prints only transitions into those states.
 - `docket send` refuses a task that is ready or done; for ready, use `docket reject`.

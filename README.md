@@ -91,15 +91,19 @@ says so, and you switch that worktree away first.
 The captain proposes both up front when 2+ tasks touch the same code or an
 order is imposed, and asks you before it stacks.
 
-Or ask the captain. The panel's **Captains** list shows one captain per repo,
-wherever it runs: every repo that has a captain or tasks, its state (working,
-blocked, idle, dead), an autopilot switch, and Focus (or Start, when none
-runs). Focus brings a running captain up, in whichever space it lives. Click a
-row to select the repo: its direction shows under it and Settings → "Only
-<repo>" apply to it. "New captain in folder…" uses the system folder picker.
-`docket captains [--json]` prints the same list; `docket captain --repo DIR`
-starts or finds a repo's captain and prints its terminal (`--space ID` keeps one
-per herdr space, which the panel no longer does). The captain turns what you ask
+Or ask the captain. A herdr **space** owns its captain and its autopilot
+([ADR 0009](docs/adr/0009-a-space-owns-its-captain-and-autopilot.md)); tasks
+belong to the repo, so two spaces on one repo share them. The panel's head shows
+the space's project (the repo of its first terminal, the place herdr names the
+space after, so the sidebar and docket agree), a **Captain** button (Focus when
+one runs, Start otherwise, Retry with the reason on screen when it cannot start)
+and an **Autopilot** switch with one line saying what it does; "edit" opens the
+interval and the direction. A space with no captain adopts the live captain of
+its repo that no other space holds, autopilot setting included (the repo-level
+one goes off, so nothing wakes twice). `docket captain --repo DIR --space ID`
+starts or finds it and prints its terminal; `docket autopilot --space ID`
+addresses its autopilot; `docket captains [--json]` lists every captain by repo
+and space. Without `--space` you get the repo-level one, as before. The captain turns what you ask
 for into tasks and never writes code itself.
 
 The project is where you are; the space's folder is only a default. `docket
