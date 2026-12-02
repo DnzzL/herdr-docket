@@ -310,6 +310,18 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 		if verb == "" && *every == "" && *direction == "" {
 			return nil
 		}
+		if *space != "" && verb != "" { // a space's switch supersedes the legacy repo-level one
+			old, err := x.Pilot(dir)
+			if err != nil {
+				return err
+			}
+			if old.On || len(old.Pending) > 0 {
+				old.On, old.Pending = false, nil
+				if err := x.PutPilot(dir, old); err != nil {
+					return err
+				}
+			}
+		}
 		return x.PutPilot(key, p)
 	})
 	if err != nil {

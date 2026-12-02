@@ -531,6 +531,21 @@ func TestAutopilotIsPerSpace(t *testing.T) {
 	}
 }
 
+func TestSwitchingASpaceOffSilencesTheLegacyRepoAutopilot(t *testing.T) {
+	e := newEnv(t)
+	e.ok(nil, "autopilot", "on", "--repo", e.repo) // legacy, repo-level
+	e.ok(nil, "autopilot", "on", "--repo", e.repo, "--space", "sp-a")
+	e.ok(nil, "autopilot", "off", "--repo", e.repo, "--space", "sp-a")
+	if p := e.pilot(); p.On {
+		t.Fatalf("the repo-level autopilot still wakes after the space switched off: %+v", p)
+	}
+	n := len(e.hcLog())
+	e.ok(nil, "tick")
+	if len(e.hcLog()) != n {
+		t.Fatalf("a wake still went out:\n%s", e.hcLog())
+	}
+}
+
 func TestAdoptingTheRepoCaptainMovesItsAutopilotToTheSpace(t *testing.T) {
 	e := newEnv(t)
 	e.ok(nil, "autopilot", "on", "--repo", e.repo, "--every", "3h", "--direction", "Fix bugs")
