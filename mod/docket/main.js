@@ -238,6 +238,12 @@ export default class Docket extends View {
     this.act(cx, p.machine, ["settings", "set", key, String(value), ...this.scopeArgs()], (cx) => this.loadPrefs(cx));
   }
 
+  // "After checks" merges the task's pull request, which the daemon rejects
+  // without pr = true: turn that on first, then set merge.
+  setMergeOnChecks(cx) {
+    this.act(cx, this.prefs.machine, ["settings", "set", "pr", "true", ...this.scopeArgs()], (cx) => this.setPref(cx, "merge", "checks"));
+  }
+
   resetPref(cx, key) {
     const p = this.prefs;
     this.act(cx, p.machine, ["settings", "unset", key, ...this.scopeArgs()], (cx) => this.loadPrefs(cx));
@@ -271,8 +277,8 @@ export default class Docket extends View {
     const value = (k) => rowOf(k)?.value ?? "";
     const scopeSource = p.scope === "repo" ? "repo" : "everywhere";
 
-    const chips = (k, opts) => h_flex().gap(4).flex_wrap().children(opts.map(([val, label]) =>
-      this.chip(`dk-p-${k}-${val}`, label, value(k) === val, (_e, cx) => this.setPref(cx, k, val), t)));
+    const chips = (k, opts, pick = (cx, val) => this.setPref(cx, k, val)) => h_flex().gap(4).flex_wrap().children(opts.map(([val, label]) =>
+      this.chip(`dk-p-${k}-${val}`, label, value(k) === val, (_e, cx) => pick(cx, val), t)));
     const stepper = (k, min) => {
       const n = parseInt(value(k), 10) || 0;
       return h_flex().gap(6).items_center()
@@ -356,7 +362,7 @@ export default class Docket extends View {
         setting(["review.agent", "review.model", "review.effort"], "Reviewer", "A stronger model here catches more.", role("review")),
         setting("review.rules", "Every review also checks", "Added to every reviewer's brief. Repo rules belong in its AGENTS.md or CLAUDE.md.", textarea("review.rules", 64))))
       .child(section("Merge",
-        setting("merge", "Merge", "What happens when a task is ready.", chips("merge", [["ask", "Ask me"], ["checks", "After checks"], ["auto", "On its own"]])),
+        setting("merge", "Merge", "What happens when a task is ready.", chips("merge", [["ask", "Ask me"], ["checks", "After checks"], ["auto", "On its own"]], (cx, val) => val === "checks" && value("pr") !== "true" ? this.setMergeOnChecks(cx) : this.setPref(cx, "merge", val))),
         setting("pr", "Pull request per task", "Pushed and opened at ready; Accept squash-merges it.", chips("pr", [["true", "On"], ["false", "Off"]]), true)))
       .child(section("Accept",
         setting("accept.check", "Check before merging", "Runs on the rebased tip before Accept merges. A failure blocks the accept. Empty: none. Not run when pull requests are on.",
