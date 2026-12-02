@@ -91,7 +91,7 @@ says so, and you switch that worktree away first.
 The captain proposes both up front when 2+ tasks touch the same code or an
 order is imposed, and asks you before it stacks.
 
-Or ask the captain. The panel's Captain button opens it as the space's first
+Or ask the captain. To open one in another repo, type its path (`~/` works) or pick a repo that already has tasks in the panel's "Captain in another repo" row: that repo's own captain, as a tab here. The panel's Captain button opens it as the space's first
 tab, named Captain, and starts it if none runs in that space; each space on a
 repo keeps its own captain. `docket captain` does the same from a shell and prints its terminal;
 the panel passes the space's id with `--space ID`, and without it you get

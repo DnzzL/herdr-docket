@@ -63,6 +63,7 @@ export default class Docket extends View {
     this.agents = [];       // docket agents: [{name, models, model, efforts}]
     this.dropdown = null;   // id of the open dropdown
     this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
+    this.captainIn = InputState.new({ placeholder: "Captain in another repo: ~/Projects/…" });
     if (checking()) return;
     this.refresh(cx);
     cx.timer.every(3000, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
@@ -137,6 +138,25 @@ export default class Docket extends View {
         .child([p.last_wake ? `last wake ${p.last_wake.slice(11, 16)}` : "not woken yet", p.progress].filter(Boolean).join(" · ")));
   }
 
+  // A captain in any repo, not only the one this space resolves to: a typed
+  // path or one of the repos that already have tasks. The repo's own captain
+  // (no space), opened as a tab here.
+  captainPicker(t) {
+    const here = this.space()?.machine ?? "";
+    const known = [...new Set(this.tasks.filter((x) => x.machine === here).map((x) => x.repo))].slice(0, 6);
+    const open = (cx, repo) => repo && this.openCaptainIn(cx, repo, here);
+    return v_flex().gap(6).pt(6)
+      .child(h_flex().gap(6)
+        .child(Input.new(this.captainIn).flex_1().h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12))
+        .child(this.button("dk-captain-in", "Open", false, (_e, cx) => open(cx, this.captainIn.value().trim()), t)))
+      .when(known.length > 0, (el) => el.child(h_flex().gap(4).flex_wrap().children(known.map((repo, i) =>
+        this.chip(`dk-captain-repo-${i}`, repo.split("/").pop(), false, (_e, cx) => open(cx, repo), t)))));
+  }
+
+  openCaptainIn(cx, repo, machine) {
+    this.openCaptain(cx, { repo, machine, captain: "", bare: true });
+  }
+
   // The captain's own tab: first in the space, named Captain, reused once it
   // exists. docket starts the captain when none runs.
   openCaptain(cx, p) {
@@ -144,8 +164,9 @@ export default class Docket extends View {
       // the captain from before spaces: its pane says which space it runs in
       const old = p.captain && panes().find((x) => x.terminal === (p.machine ? `${p.machine}/${p.captain}` : p.captain));
       const home = old && spaces().find((s) => s.tabs.some((t) => t.id === old.tab));
-      const hints = this.cwdArgs();
-      const r = await docket(["captain", "--repo", p.repo, "--space", this.space()?.id ?? "", "--claim", home?.id ?? "", ...hints], { on: p.machine || null, timeout: 60000 })
+      const args = p.bare ? ["captain", "--repo", p.repo]
+        : ["captain", "--repo", p.repo, "--space", this.space()?.id ?? "", "--claim", home?.id ?? "", ...this.cwdArgs()];
+      const r = await docket(args, { on: p.machine || null, timeout: 60000 })
         .catch((e) => ({ code: 1, stderr: String(e) }));
       if (r.code !== 0) { this.message = (r.stderr || r.stdout).trim(); cx.notify(); return; }
       const term = p.machine ? `${p.machine}/${r.stdout.trim()}` : r.stdout.trim();
@@ -496,6 +517,7 @@ export default class Docket extends View {
         .child(this.chip("dk-space", "This space", this.scope === "space", (_e, cx) => { this.scope = "space"; cx.notify(); }, t))
         .child(this.chip("dk-all", "All", this.scope === "all", (_e, cx) => { this.scope = "all"; cx.notify(); }, t)))
       .child(this.pilotRow(t))
+      .child(this.captainPicker(t))
       .when(Boolean(this.message) && !this.open && !this.form, (el) => el.child(div().text_size(12).text_color(t.blocked).child(short(this.message))))
       .when(Boolean(this.errors[""]), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(`docket: ${this.errors[""]}`)));
   }

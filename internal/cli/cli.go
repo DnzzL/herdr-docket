@@ -599,6 +599,10 @@ func repoDir(dir string) (string, error) {
 	if dir == "" {
 		return os.Getwd()
 	}
+	// ~ and ~/x: the panel hands over what was typed, no shell expanded it.
+	if home, err := os.UserHomeDir(); err == nil && (dir == "~" || strings.HasPrefix(dir, "~/")) {
+		dir = filepath.Join(home, dir[1:])
+	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err

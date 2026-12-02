@@ -4,6 +4,8 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
+- The panel opens a captain in any repo (typed path or a repo with tasks), and `--repo` expands `~`.
+- The panel's "After checks" also turns on `pr`, which it needs.
 - `docket events --only STATE[,STATE]` prints only transitions into those states.
 - `docket send` refuses a task that is ready or done; for ready, use `docket reject`.
 - `make install` replaces the binary without overwriting it (macOS kills an overwritten one).

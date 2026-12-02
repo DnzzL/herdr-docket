@@ -408,3 +408,20 @@ func TestAWorkerStatusNeedsYouIsAReplyNeedsYou(t *testing.T) {
 		t.Fatalf("after another status: %q", *tk.NeedsYou)
 	}
 }
+
+// The panel passes the path the person typed, a shell never expanded.
+func TestCaptainRepoExpandsTheHomeShorthand(t *testing.T) {
+	e := newEnv(t)
+	home := filepath.Join(e.dir, "home")
+	project := filepath.Join(home, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	e.git(project, "init", "-q", "-b", "main")
+	e.commit(project, "README.md", "hi")
+	e.ok(nil, "captain", "--repo", "~/project")
+	if !strings.Contains(e.hcLog(), "--cwd "+realpath(t, project)) {
+		t.Fatalf("captain not started in %s:\n%s", project, e.hcLog())
+	}
+}
