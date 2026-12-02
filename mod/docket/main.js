@@ -1,6 +1,6 @@
 // Docket: the tasks panel. Every action goes through the docket CLI, on the
 // task's machine; this mod keeps no task state of its own.
-import { View, div } from "gpui-kit";
+import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
 import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings } from "herdr";
 
@@ -44,6 +44,8 @@ export default class Docket extends View {
     this.open = null;       // id of the task shown in detail, with its machine
     this.proof = {};        // proof path → its Markdown
     this.shape = {};        // proof path → the change's shape (.docket/shape.md), or null
+    this.imgSize = {};      // "task/file" → [width, height] of a staged PNG
+    this.proofW = 0;        // width of the proof column, to size its pictures
     this.shapeOpen = false;
     this.allFindings = false;
     this.diff = {};         // diff key → { files: [{ path, add, del }], lines: { path → lines }, all: { path → true } }
@@ -545,10 +547,79 @@ export default class Docket extends View {
       const on = { on: task.machine || null };
       const [text, shape] = await Promise.all([readTextFile(task.proof, on).catch(() => null),
         readTextFile(task.proof.replace(/[^/]*$/, "shape.md"), on).catch(() => null)]);
+      if (text && !task.machine) await this.stageImages(task, text);
       this.proof[key] = text ?? "_The proof file is gone._";
       this.shape[key] = shape;
       cx.notify();
     });
+  }
+
+  // image() reads from the app home only (~/.config/herdr-app), not from any
+  // path on disk: the proof's pictures are copied there, per task, when it loads.
+  imageRefs(text) {
+    return [...text.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]
+      .filter((m) => !/^[a-z][a-z0-9+.-]*:|^\//i.test(m[2]) && !m[2].includes("..")); // relative, inside the proof folder
+  }
+
+  stageImages(task, text, cx) {
+    const files = this.imageRefs(text).map((m) => m[2]);
+    if (!files.length) return Promise.resolve();
+    const dir = task.proof.replace(/[^/]*$/, "");
+    // copy each picture, then print "file<TAB>width<TAB>height" for the PNGs (their IHDR, via od)
+    const sh = 'D="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/docket-proofs/$1"; src=$2; shift 2; for f; do mkdir -p "$D/$(dirname "$f")" && cp -f "$src$f" "$D/$f" || continue; set -- $(od -An -tu1 -N24 "$D/$f"); [ "$1 $2 $3 $4" = "137 80 78 71" ] && printf "%s\t%s\t%s\n" "$f" $((${17}*16777216+${18}*65536+${19}*256+${20})) $((${21}*16777216+${22}*65536+${23}*256+${24})); done';
+    return exec("/bin/sh", ["-c", sh, "sh", task.id, dir, ...files], { timeout: 10000 }).then((r) => {
+      for (const line of (r.stdout ?? "").split("\n")) {
+        const [f, w, h] = line.split("\t");
+        if (f && +w > 0 && +h > 0) this.imgSize[`${task.id}/${f}`] = [+w, +h];
+      }
+    }).catch(() => null);
+  }
+
+  // The proof's Markdown, its images shown: TextView draws no image, so each
+  // `![alt](file)` becomes a picture between the text around it. A before
+  // picture followed by an after one (by their alt text, only a label between)
+  // sit side by side, captioned. Local tasks only: a remote task's files are
+  // on the other machine, there the image stays a line of text.
+  // A picture's box is its natural height, so it is sized from the PNG's own
+  // dimensions and the measured column width: no empty bands around it.
+  proofView(task, text, t) {
+    const md = (id, x) => TextView.markdown(id, x).selectable(true);
+    const refs = task.machine ? [] : this.imageRefs(text);
+    if (!refs.length) return md(`dk-proof-${task.id}`, text);
+    const pic = (m, width) => {
+      const el = image(`data/docket-proofs/${task.id}/${m[2]}`).rounded(6);
+      const size = this.imgSize[`${task.id}/${m[2]}`];
+      if (!size || width < 40) return el.w_full();
+      const w = Math.min(width, size[0]);
+      return el.w(w).h(Math.round((w * size[1]) / size[0]));
+    };
+    const isBefore = (m) => /^\s*(before|avant)/i.test(m[1]);
+    const isAfter = (m) => /^\s*(after|apr[èe]s)/i.test(m[1]);
+    const LABEL = /\*{0,2}\s*(before|avant|after|apr[èe]s)[^\n]{0,30}$/i; // a label line right above a picture
+    const full = Math.floor(this.proofW), half = Math.floor((this.proofW - 10) / 2);
+    const col = v_flex().w_full().gap(8).on_size_change((s, cx) => {
+      if (Math.abs(s.width - this.proofW) > 1) { this.proofW = s.width; cx.notify(); }
+    });
+    let last = 0, n = 0;
+    for (let i = 0; i < refs.length; i++) {
+      const m = refs[i], nx = refs[i + 1];
+      let before = text.slice(last, m.index);
+      const between = nx ? text.slice(m.index + m[0].length, nx.index) : "";
+      const pair = nx && isBefore(m) && isAfter(nx) && between.trim().length <= 60;
+      if (pair) before = before.trimEnd().replace(LABEL, "");
+      if (before.trim()) col.child(md(`dk-proof-${task.id}-${n++}`, before));
+      if (pair) {
+        const side = (x) => v_flex().flex_1().min_w(0).gap(4)
+          .child(div().text_size(11.5).text_color(t.dim).child(x[1] || "")).child(pic(x, half));
+        col.child(h_flex().w_full().gap(10).items_start().child(side(m)).child(side(nx)));
+        last = nx.index + nx[0].length;
+        i++;
+      } else {
+        col.child(pic(m, full));
+        last = m.index + m[0].length;
+      }
+    }
+    return col.child(md(`dk-proof-${task.id}-${n}`, text.slice(last)));
   }
 
   // ---- changes: the task's branch against its base, or since its last review ----
@@ -702,7 +773,7 @@ export default class Docket extends View {
     if (task.proof) {
       body.child(section("Proof"))
         .child(div().p(10).rounded(8).bg(t.background)
-          .child(TextView.markdown(`dk-proof-${task.id}`, this.proof[this.proofKey(task)] ?? "Loading…").selectable(true)));
+          .child(this.proofView(task, this.proof[this.proofKey(task)] ?? "Loading…", t)));
     }
     const shape = this.shape[this.proofKey(task)];
     if (shape) {

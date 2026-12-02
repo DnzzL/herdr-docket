@@ -5,7 +5,8 @@
 # on screen for a few seconds.
 #   scripts/panel-shot.sh [out.png] [--live]
 #   --live: panel reads a COPY of your task list (default: 3 fixture tasks)
-#   PS_STATE=on|all|nofolder|fail: autopilot on / scope All / space without folder / docket failing
+#   PS_STATE=on|all|nofolder|fail|proof: autopilot on / scope All / space without folder / docket failing /
+#     a ready task open, its proof with an image
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=.docket/panel.png; live=0
@@ -65,6 +66,27 @@ else
 	 docket cancel "$(docket ls --json | sed -n 's/.*"id": *"\([^"]*\)".*/\1/p' | tail -1)" >/dev/null)
 fi
 
+if [ "${PS_STATE:-}" = proof ]; then # a ready task whose proof.md shows a screenshot by relative path
+	mkdir "$T/proof"
+	python3 -I - "$T/proof" <<'PY'
+import struct, sys, zlib
+w, h = 320, 160
+def png(path, f):
+    raw = b"".join(b"\0" + bytes(v for x in range(w) for v in f(x, y)) for y in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+png(sys.argv[1] + "/before.png", lambda x, y: (200, y * 255 // h, 120))
+png(sys.argv[1] + "/after.png", lambda x, y: (x * 255 // w, y * 255 // h, 160))
+PY
+	printf 'Fixture: the screen, before and after.\n\n## Before / After\n\n**Before**\n\n![Before](before.png)\n\n**After**\n\n![After](after.png)\n\n## Not proven\n- nothing\n' > "$T/proof/proof.md"
+	(cd "$repo" && docket add "Fixture: ready with a screenshot" --prompt "x" >/dev/null)
+	rid=$(cd "$repo" && docket ls --json | jq -r '.[]|select(.title|test("ready with a screenshot"))|.id')
+	sqlite3 "$DOCKET_DB" "update tasks set data = json_set(data, '$.state', 'ready', '$.proof', '$T/proof/proof.md') where id = '$rid'"
+	# no click command: the copy of the mod starts with that task open
+	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
+	sed -i '' "s|this.open = null; *// id of|this.open = { id: \"$rid\", machine: \"\" }; // id of|" "$T/mods/docket/main.js"
+	grep -q "this.open = { id: \"$rid\"" "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=proof patch failed" >&2; exit 1; }
+fi
 export HERDR_APP_HOME=$T XDG_STATE_HOME=$T/state XDG_DATA_HOME=$T/data HERDR_TELEMETRY=0 HERDR_APP_NO_SOUND=1
 [ "${PS_STATE:-}" = on ] && (cd "$repo" && docket autopilot on --repo "$repo" >/dev/null)
 if [ "${PS_STATE:-}" = fail ]; then # the panel's docket exits 1 on autopilot, like a broken install
