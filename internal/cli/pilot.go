@@ -21,7 +21,8 @@ import (
 
 // pilotView is a repo's autopilot as docket prints it.
 type pilotView struct {
-	Repo string `json:"repo"`
+	Repo  string `json:"repo"`
+	Space string `json:"space,omitempty"`
 	// Unresolved is why no repo could be picked from the terminals (the
 	// captain and "on" refuse); Repo is then the folder asked for.
 	Unresolved string `json:"unresolved,omitempty"`
@@ -56,66 +57,112 @@ func (c *cmd) captain(ctx context.Context, args []string) error {
 }
 
 // ensureCaptain returns the live captain of repo in herdr space, starting one
-// if none runs. Each space keeps its own; no space ("") is the repo's captain.
-// claim names the space the captain from before spaces runs in (the panel
-// sees it): that space adopts it, if no space has it yet.
+// if none runs. Each space owns its own (ADR 0009); no space ("") is the
+// repo-level one. A space with none first adopts the live captain of its repo
+// that no other space holds.
 func (c *cmd) ensureCaptain(ctx context.Context, repo, space, claim string) (string, error) {
 	a, err := c.actFor(repo)
 	if err != nil {
 		return "", err
 	}
-	var p task.Pilot
-	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { p, err = x.Pilot(repo); return err }); err != nil {
+	key := store.PilotKey(repo, space)
+	var own task.Pilot
+	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { own, err = x.Pilot(key); return err }); err != nil {
 		return "", err
 	}
-	known := p.Captain
-	if space != "" {
-		if claim != "" && p.Captain != "" && p.Captains[claim] == "" && !slices.Contains(mapValues(p.Captains), p.Captain) {
-			if err := c.recordCaptain(ctx, repo, claim, p.Captain, false); err != nil {
-				return "", err
-			}
-			if p.Captains == nil {
-				p.Captains = map[string]string{}
-			}
-			p.Captains[claim] = p.Captain
-		}
-		known = p.Captains[space]
-	}
-	if known != "" {
-		alive, err := a.Alive(ctx, known)
+	if own.Captain != "" {
+		alive, err := a.Alive(ctx, own.Captain)
 		if err != nil {
 			return "", err
 		}
 		if alive {
-			return known, c.recordCaptain(ctx, repo, space, known, false)
+			return own.Captain, nil
+		}
+	}
+	if space != "" {
+		if addr, ok, err := c.adoptCaptain(ctx, a, repo, space, claim); err != nil || ok {
+			return addr, err
 		}
 	}
 	addr, err := a.StartCaptain(ctx, repo, space, task.Prefix(filepath.Base(repo)), "")
 	if err != nil {
 		return "", err
 	}
-	return addr, c.recordCaptain(ctx, repo, space, addr, true)
-}
-
-// recordCaptain remembers addr as the captain of space, and as the repo's own
-// (the one autopilot wakes) when that is empty or, with no space, replaced.
-func (c *cmd) recordCaptain(ctx context.Context, repo, space, addr string, started bool) error {
-	return c.st.Do(ctx, func(x *store.Tx) error {
-		p, err := x.Pilot(repo)
+	return addr, c.st.Do(ctx, func(x *store.Tx) error {
+		p, err := x.Pilot(key)
 		if err != nil {
 			return err
 		}
-		if space != "" {
-			if p.Captains == nil {
-				p.Captains = map[string]string{}
-			}
-			p.Captains[space] = addr
-		}
-		if p.Captain == "" || (space == "" && started) {
-			p.Captain = addr
-		}
-		return x.PutPilot(repo, p)
+		p.Captain = addr
+		return x.PutPilot(key, p)
 	})
+}
+
+// adoptCaptain gives space a live captain of repo that was not its own yet: the
+// one the repo-level record kept for it, else the repo's first one, unless
+// another space holds it or claim reserves it for another space. The autopilot setting moves with the repo's first
+// captain and the repo-level record goes off, so nothing wakes twice.
+func (c *cmd) adoptCaptain(ctx context.Context, a act.Act, repo, space, claim string) (string, bool, error) {
+	var legacy task.Pilot
+	held := map[string]bool{} // captains of other spaces of this repo
+	if err := c.st.Do(ctx, func(x *store.Tx) error {
+		all, err := x.AllPilots()
+		if err != nil {
+			return err
+		}
+		legacy = all[repo]
+		for k, p := range all {
+			if r, sp := store.SplitPilotKey(k); r == repo && sp != "" && sp != space && p.Captain != "" {
+				held[p.Captain] = true
+			}
+		}
+		return nil
+	}); err != nil {
+		return "", false, err
+	}
+	for sp, addr := range legacy.Captains {
+		if sp != space {
+			held[addr] = true
+		}
+	}
+	cands := []string{legacy.Captains[space]}
+	if claim == "" || claim == space { // claim reserves the repo's first for another space
+		cands = append(cands, legacy.Captain)
+	}
+	for _, cand := range cands {
+		if cand == "" || (held[cand] && cand != legacy.Captains[space]) {
+			continue
+		}
+		alive, err := a.Alive(ctx, cand)
+		if err != nil {
+			return "", false, err
+		}
+		if !alive {
+			continue
+		}
+		return cand, true, c.st.Do(ctx, func(x *store.Tx) error {
+			old, err := x.Pilot(repo)
+			if err != nil {
+				return err
+			}
+			own, err := x.Pilot(store.PilotKey(repo, space))
+			if err != nil {
+				return err
+			}
+			own.Captain = cand
+			if cand == old.Captain {
+				own.On, own.Every, own.Direction = old.On, old.Every, old.Direction
+				own.LastWake, own.Progress, own.Pending = old.LastWake, old.Progress, old.Pending
+				old.Captain, old.On, old.Pending = "", false, nil
+			}
+			delete(old.Captains, space)
+			if err := x.PutPilot(repo, old); err != nil {
+				return err
+			}
+			return x.PutPilot(store.PilotKey(repo, space), own)
+		})
+	}
+	return "", false, nil
 }
 
 func mapValues(m map[string]string) []string {
@@ -192,6 +239,7 @@ func (c *cmd) repoRoot(ctx context.Context, repo string) (string, error) {
 func (c *cmd) autopilot(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("autopilot", flag.ContinueOnError)
 	repo := fs.String("repo", "", "")
+	space := fs.String("space", "", "")
 	var hints multi
 	fs.Var(&hints, "hint", "")
 	focus := fs.String("focus", "", "")
@@ -242,8 +290,9 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 		unresolved = err.Error() // show and off still reach a pilot keyed to dir
 	}
 	var p task.Pilot
+	key := store.PilotKey(dir, *space)
 	err = c.st.Do(ctx, func(x *store.Tx) error {
-		if p, err = x.Pilot(dir); err != nil {
+		if p, err = x.Pilot(key); err != nil {
 			return err
 		}
 		switch verb {
@@ -261,7 +310,7 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 		if verb == "" && *every == "" && *direction == "" {
 			return nil
 		}
-		return x.PutPilot(dir, p)
+		return x.PutPilot(key, p)
 	})
 	if err != nil {
 		return err
@@ -274,7 +323,7 @@ func (c *cmd) autopilot(ctx context.Context, args []string) error {
 		p.Every = cfg.Autopilot.Every
 	}
 	if *asJSON {
-		return json.NewEncoder(c.out).Encode(pilotView{Repo: dir, Unresolved: unresolved, Pilot: p})
+		return json.NewEncoder(c.out).Encode(pilotView{Repo: dir, Space: *space, Unresolved: unresolved, Pilot: p})
 	}
 	state := "off"
 	if p.On {
@@ -296,25 +345,35 @@ func (c *cmd) pilotNote(ctx context.Context, note string) error {
 	if repo == "" || c.getenv("DOCKET_ROLE") != "captain" {
 		return fmt.Errorf("only a captain can note progress (DOCKET_REPO and DOCKET_ROLE=captain)")
 	}
+	key := store.PilotKey(repo, c.getenv("DOCKET_SPACE"))
 	return c.st.Do(ctx, func(x *store.Tx) error {
-		p, err := x.Pilot(repo)
+		p, err := x.Pilot(key)
 		if err != nil {
 			return err
 		}
 		p.Progress = note
-		return x.PutPilot(repo, p)
+		return x.PutPilot(key, p)
 	})
 }
 
-// markWake records why repo's autopilot should wake, when it is on.
+// markWake records why every autopilot of repo (its spaces' too) should wake,
+// when it is on.
 func (c *cmd) markWake(ctx context.Context, repo, why string) {
 	err := c.st.Do(ctx, func(x *store.Tx) error {
-		p, err := x.Pilot(repo)
-		if err != nil || !p.On || slices.Contains(p.Pending, why) {
+		all, err := x.Pilots()
+		if err != nil {
 			return err
 		}
-		p.Pending = append(p.Pending, why)
-		return x.PutPilot(repo, p)
+		for key, p := range all {
+			if r, _ := store.SplitPilotKey(key); r != repo || slices.Contains(p.Pending, why) {
+				continue
+			}
+			p.Pending = append(p.Pending, why)
+			if err := x.PutPilot(key, p); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		fmt.Fprintf(c.warn, "docket: autopilot %s: %v\n", repo, err)
@@ -329,15 +388,17 @@ func (c *cmd) wakePilots(ctx context.Context) error {
 		return err
 	}
 	var errs []error
-	for repo, p := range pilots {
-		if err := c.wake(ctx, repo, p); err != nil {
+	for key, p := range pilots {
+		repo, space := store.SplitPilotKey(key)
+		if err := c.wake(ctx, repo, space, p); err != nil {
 			errs = append(errs, fmt.Errorf("autopilot %s: %v", repo, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (c *cmd) wake(ctx context.Context, repo string, p task.Pilot) error {
+func (c *cmd) wake(ctx context.Context, repo, space string, p task.Pilot) error {
+	key := store.PilotKey(repo, space)
 	if _, err := c.resolveRepo(ctx, repo, nil, ""); err != nil { // a stale pilot keyed to ~
 		return err
 	}
@@ -385,7 +446,7 @@ func (c *cmd) wake(ctx context.Context, repo string, p task.Pilot) error {
 	switch {
 	case alive && busy:
 		return c.st.Do(ctx, func(x *store.Tx) error { // keep it for when it's idle
-			q, err := x.Pilot(repo)
+			q, err := x.Pilot(key)
 			if err != nil {
 				return err
 			}
@@ -394,26 +455,26 @@ func (c *cmd) wake(ctx context.Context, repo string, p task.Pilot) error {
 					q.Pending = append(q.Pending, r)
 				}
 			}
-			return x.PutPilot(repo, q)
+			return x.PutPilot(key, q)
 		})
 	case alive:
 		if err := a.Send(ctx, captain, note); err != nil {
 			return err
 		}
 	default:
-		if captain, err = a.StartCaptain(ctx, repo, "", task.Prefix(filepath.Base(repo)), note); err != nil {
+		if captain, err = a.StartCaptain(ctx, repo, space, task.Prefix(filepath.Base(repo)), note); err != nil {
 			return err
 		}
 	}
 	return c.st.Do(ctx, func(x *store.Tx) error {
-		q, err := x.Pilot(repo)
+		q, err := x.Pilot(key)
 		if err != nil {
 			return err
 		}
 		q.Captain = captain
 		q.LastWake = x.Now()
 		q.Pending = slices.DeleteFunc(q.Pending, func(r string) bool { return slices.Contains(reasons, r) })
-		return x.PutPilot(repo, q)
+		return x.PutPilot(key, q)
 	})
 }
 
@@ -449,17 +510,17 @@ Rules:
 		count[task.Running], count[task.Review], count[task.Queued], count[task.Todo], who, progress, rules)
 }
 
-// captainRow is one repo's captain as `docket captains` prints it.
+// captainRow is one (repo, space) captain as `docket captains` prints it.
 type captainRow struct {
-	Repo      string            `json:"repo"`
-	Captain   string            `json:"captain"`
-	State     string            `json:"state"` // working, blocked, idle, dead, none, unknown
-	Spaces    map[string]string `json:"spaces"`
-	Autopilot bool              `json:"autopilot"`
+	Repo      string `json:"repo"`
+	Space     string `json:"space,omitempty"` // "": the repo-level captain
+	Captain   string `json:"captain"`
+	State     string `json:"state"` // working, blocked, idle, dead, none, unknown
+	Autopilot bool   `json:"autopilot"`
 }
 
-// captains lists every repo that has tasks or a pilot, with the state of the
-// captain autopilot wakes. It only reads: nothing is started.
+// captains lists every captain, one row per (repo, space), plus each repo with
+// tasks and none yet. It only reads: nothing is started.
 func (c *cmd) captains(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("captains", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
@@ -484,18 +545,26 @@ func (c *cmd) captains(ctx context.Context, args []string) error {
 		}
 		return r
 	}
-	repos := map[string]string{} // real path → the path to show
+	type id struct{ repo, space string }
+	shown := map[id]string{} // (real repo, space) → the repo path to show
+	pil := map[id]task.Pilot{}
 	for _, t := range tasks {
-		repos[real(t.Repo)] = t.Repo
+		if _, ok := shown[id{real(t.Repo), ""}]; !ok {
+			shown[id{real(t.Repo), ""}] = t.Repo
+		}
 	}
-	pil := map[string]task.Pilot{}
-	for r, p := range pilots {
-		repos[real(r)], pil[real(r)] = r, p
+	for key, p := range pilots {
+		repo, space := store.SplitPilotKey(key)
+		i := id{real(repo), space}
+		shown[i], pil[i] = repo, p
 	}
+	ids := slices.SortedFunc(maps.Keys(shown), func(a, b id) int {
+		return strings.Compare(a.repo+"\x00"+a.space, b.repo+"\x00"+b.space)
+	})
 	rows := []captainRow{}
-	for _, key := range slices.Sorted(maps.Keys(repos)) {
-		repo, p := repos[key], pil[key]
-		row := captainRow{Repo: repo, Captain: p.Captain, State: "none", Spaces: p.Captains, Autopilot: p.On}
+	for _, i := range ids {
+		repo, p := shown[i], pil[i]
+		row := captainRow{Repo: repo, Space: i.space, Captain: p.Captain, State: "none", Autopilot: p.On}
 		if p.Captain != "" {
 			row.State = "unknown"
 			if a, err := c.actFor(repo); err == nil {
@@ -517,7 +586,7 @@ func (c *cmd) captains(ctx context.Context, args []string) error {
 		return json.NewEncoder(c.out).Encode(rows)
 	}
 	for _, r := range rows {
-		fmt.Fprintf(c.out, "%-8s %-4s %s\n", r.State, r.Captain, r.Repo)
+		fmt.Fprintf(c.out, "%-8s %-4s %s %s\n", r.State, r.Captain, r.Repo, r.Space)
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/DnzzL/herdr-docket/internal/task"
@@ -176,7 +177,22 @@ func (x *Tx) List(repo string) ([]task.Task, error) {
 	return out, rows.Err()
 }
 
-// Pilot returns repo's autopilot; one never set is off.
+// PilotKey is the key of the pilot of repo in space: the repo itself when no
+// space, else the repo and the space split by a NUL.
+func PilotKey(repo, space string) string {
+	if space == "" {
+		return repo
+	}
+	return repo + "\x00" + space
+}
+
+// SplitPilotKey undoes PilotKey.
+func SplitPilotKey(key string) (repo, space string) {
+	repo, space, _ = strings.Cut(key, "\x00")
+	return repo, space
+}
+
+// Pilot returns the autopilot under key (see PilotKey); one never set is off.
 func (x *Tx) Pilot(repo string) (task.Pilot, error) {
 	var data []byte
 	err := x.tx.QueryRowContext(x.ctx, `SELECT data FROM pilots WHERE repo = ?`, repo).Scan(&data)

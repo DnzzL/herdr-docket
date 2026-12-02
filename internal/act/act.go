@@ -219,8 +219,12 @@ func (a Act) StartCaptain(ctx context.Context, repo, space, prefix, note string)
 	if space != "" {
 		name += fmt.Sprintf("-%x", sha1.Sum([]byte(space)))[:7]
 	}
+	env := []string{"DOCKET_REPO=" + repo}
+	if space != "" {
+		env = append(env, "DOCKET_SPACE="+space)
+	}
 	return a.launch(ctx, repo, name, "captain",
-		[]string{"DOCKET_REPO=" + repo}, []string{"docket.repo=" + repo},
+		env, []string{"docket.repo=" + repo},
 		a.Cfg.Captain, brief)
 }
 

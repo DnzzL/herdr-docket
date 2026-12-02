@@ -52,9 +52,9 @@ const usage = `docket - tasks worked by coding agents in herdr
   send <id> "<message>" [--reviewer]                   type into the task's worker (or reviewer) terminal
   accept <id> | reject <id> "<feedback>" | cancel <id>
   tick
-  captain [--repo DIR]
-  captains [--json]                                    every repo with its captain: state, spaces, autopilot
-  autopilot [on|off] [--repo DIR] [--every 60m] [--direction "…"] [--json]
+  captain [--repo DIR] [--space ID]                    a space owns its captain; it adopts its repo's live one
+  captains [--json]                                    every captain by repo and space: state, autopilot
+  autopilot [on|off] [--repo DIR] [--space ID] [--every 60m] [--direction "…"] [--json]
   autopilot note "<progress>"                          (captain)
   settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
   agents [--json]                                      the agents, their models and efforts

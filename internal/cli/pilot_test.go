@@ -210,8 +210,8 @@ func TestCaptainFromBeforeSpacesGoesToTheSpaceItRunsIn(t *testing.T) {
 	if a != old || b == old {
 		t.Fatalf("old %s, space A %s, space B %s", old, a, b)
 	}
-	if p := e.pilot(); p.Captain != old {
-		t.Fatalf("autopilot captain %s, want %s", p.Captain, old)
+	if p := e.spacePilot("sp-a"); p.Captain != old {
+		t.Fatalf("space A's captain %s, want %s", p.Captain, old)
 	}
 }
 
@@ -427,11 +427,11 @@ func TestCaptainRepoExpandsTheHomeShorthand(t *testing.T) {
 }
 
 type captainRow struct {
-	Repo      string            `json:"repo"`
-	Captain   string            `json:"captain"`
-	State     string            `json:"state"`
-	Spaces    map[string]string `json:"spaces"`
-	Autopilot bool              `json:"autopilot"`
+	Repo      string `json:"repo"`
+	Space     string `json:"space"`
+	Captain   string `json:"captain"`
+	State     string `json:"state"`
+	Autopilot bool   `json:"autopilot"`
 }
 
 func (e *env) captains() []captainRow {
@@ -443,29 +443,118 @@ func (e *env) captains() []captainRow {
 	return rows
 }
 
-func TestCaptainsListsEveryRepoWithItsCaptainState(t *testing.T) {
+func (e *env) spacePilot(space string) pilot {
+	e.t.Helper()
+	var p pilot
+	if err := json.Unmarshal([]byte(e.ok(nil, "autopilot", "--repo", e.repo, "--space", space, "--json")), &p); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func TestCaptainsListsEveryCaptainWithItsState(t *testing.T) {
 	e := newEnv(t)
 	e.add("a task, so the repo is known") // a repo with tasks and no captain yet
-	if rows := e.captains(); len(rows) != 1 || rows[0].Repo != realpath(t, e.repo) && rows[0].Repo != e.repo || rows[0].State != "none" || rows[0].Captain != "" {
+	if rows := e.captains(); len(rows) != 1 || rows[0].State != "none" || rows[0].Captain != "" || rows[0].Space != "" {
 		t.Fatalf("before any captain: %+v", rows)
 	}
 	e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-one")
-	row := e.captains()[0]
-	if row.Captain != "t1" || row.State != "idle" || row.Spaces["sp-one"] != "t1" {
-		t.Fatalf("started: %+v all=%+v", row, e.captains())
+	rows := e.captains()
+	if len(rows) != 2 {
+		t.Fatalf("a repo without captain and a space's: %+v", rows)
+	}
+	var row captainRow
+	for _, r := range rows {
+		if r.Space == "sp-one" {
+			row = r
+		}
+	}
+	if row.Captain != "t1" || row.State != "idle" {
+		t.Fatalf("started: %+v", rows)
 	}
 	os.WriteFile(filepath.Join(e.hc, "busy-t1"), nil, 0o644)
-	if s := e.captains()[0].State; s != "working" {
+	if s := stateOf(e.captains(), "sp-one"); s != "working" {
 		t.Fatalf("busy captain reads %q, want working", s)
 	}
 	os.WriteFile(filepath.Join(e.hc, "dead-t1"), nil, 0o644)
-	if s := e.captains()[0].State; s != "dead" {
+	if s := stateOf(e.captains(), "sp-one"); s != "dead" {
 		t.Fatalf("ended captain reads %q, want dead", s)
-	}
-	if n := len(e.captains()); n != 1 {
-		t.Fatalf("a dead captain stays listed once, got %d rows", n)
 	}
 	if got := e.hcLog(); strings.Count(got, "run ") != 1 {
 		t.Fatalf("listing must start nothing:\n%s", got)
+	}
+}
+
+func stateOf(rows []captainRow, space string) string {
+	for _, r := range rows {
+		if r.Space == space {
+			return r.State
+		}
+	}
+	return "missing"
+}
+
+func TestASpaceAdoptsTheLiveCaptainOfItsRepoOnlyOnce(t *testing.T) {
+	e := newEnv(t)
+	first := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo)) // the repo-level one
+	if a := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-a")); a != first {
+		t.Fatalf("sp-a got %s, want the repo's live captain %s", a, first)
+	}
+	if b := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-b")); b == first {
+		t.Fatalf("sp-b adopted %s, already held by sp-a", b)
+	}
+	if again := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-a")); again != first {
+		t.Fatalf("sp-a lost its captain: %s", again)
+	}
+}
+
+func TestADeadCaptainIsNotAdopted(t *testing.T) {
+	e := newEnv(t)
+	first := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo))
+	os.WriteFile(filepath.Join(e.hc, "dead-"+first), nil, 0o644)
+	if a := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-a")); a == first {
+		t.Fatalf("adopted the dead captain %s", a)
+	}
+}
+
+func TestAutopilotIsPerSpace(t *testing.T) {
+	e := newEnv(t)
+	e.ok(nil, "autopilot", "on", "--repo", e.repo, "--space", "sp-a", "--every", "2h", "--direction", "Ship login")
+	if p := e.spacePilot("sp-a"); !p.On || p.Every != "2h" || p.Direction != "Ship login" {
+		t.Fatalf("sp-a: %+v", p)
+	}
+	if p := e.spacePilot("sp-b"); p.On || p.Direction != "" {
+		t.Fatalf("sp-b follows sp-a: %+v", p)
+	}
+	if p := e.pilot(); p.On {
+		t.Fatalf("the repo-level autopilot went on: %+v", p)
+	}
+}
+
+func TestAdoptingTheRepoCaptainMovesItsAutopilotToTheSpace(t *testing.T) {
+	e := newEnv(t)
+	e.ok(nil, "autopilot", "on", "--repo", e.repo, "--every", "3h", "--direction", "Fix bugs")
+	e.ok(nil, "tick") // the repo-level pilot wakes and starts t1
+	first := e.pilot().Captain
+	if first == "" {
+		t.Fatal("no repo-level captain after the first wake")
+	}
+	e.ok(nil, "captain", "--repo", e.repo, "--space", "sp-a")
+	if p := e.spacePilot("sp-a"); p.Captain != first || !p.On || p.Direction != "Fix bugs" || p.Every != "3h" {
+		t.Fatalf("space after adoption: %+v", p)
+	}
+	if p := e.pilot(); p.On || p.Captain != "" {
+		t.Fatalf("repo-level pilot still wakes the same captain: %+v", p)
+	}
+}
+
+func TestACaptainNotesProgressOnItsSpacesPilot(t *testing.T) {
+	e := newEnv(t)
+	e.ok(nil, "autopilot", "on", "--repo", e.repo, "--space", "sp-a")
+	env := captain(realpath(t, e.repo))
+	env["DOCKET_SPACE"] = "sp-a"
+	e.ok(env, "autopilot", "note", "half done")
+	if p := e.spacePilot("sp-a"); p.Progress != "half done" {
+		t.Fatalf("note landed elsewhere: %+v", p)
 	}
 }
