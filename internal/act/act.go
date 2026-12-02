@@ -695,7 +695,7 @@ Report with docket (already set up for you):
 - If something blocks you or the task is unclear: set your status to why, ask in this chat and wait.
 - Blocked on a decision only the person can make: set your status to "needs you: <question and numbered options>", then ask in this chat and wait.
 - Run the project's checks before you say you're done.
-- If you change what people see: screenshot it before and after, from a local or preview run, never production, and put both in the proof. If you can't, say why under "Not proven".%[2]s%[3]s
+- If you change what people see (a screen, a page, a printed output): take the BEFORE screenshot first, on the unchanged code, then the AFTER one, same screen, size and data, from a local or preview run, never production. Save them as .docket/before.png and .docket/after.png (a pair per screen, a clear suffix for more). In the proof, under a "Before / After" heading, show each pair labelled **Before** and **After**. A change people see without its pair is not ready: if you really can't, say why under "Not proven".%[2]s%[3]s
 - When done, write .docket/proof.md in your folder, in Markdown: what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked.
 - If the change spans several files or changes a structure, also write .docket/shape.md: the smallest view of its shape, in a few lines of fenced text, diff or tsx blocks (no Mermaid, no HTML). A call tree, a component tree or a file tree, as a diff when the shape already existed; one short sentence before each block, lines under 50 characters (it is read in a narrow panel). Then run: %[1]s ready --proof .docket/proof.md
 `, a.Docket, a.prStep(), panelStep(t.Worktree))
@@ -748,6 +748,7 @@ Report what the change broke, left undone or added beyond the task, each with it
   %[1]s finding blocker|major|minor "<what, where, why>"
 blocker: breaks or loses people's work, or unsafe. major: someone would hit it, or a claim in the proof is false. minor: rarely hit, or style.
 If .docket/shape.md sits next to the proof, check it matches the diff: a shape that misstates the change is major.
+A change to what people see needs a before/after screenshot pair in the proof (same screen, taken on main then on the branch): a missing pair, or an "after" that does not show the claimed change, is major.
 The worker must fix: %[3]s.
 Don't re-raise a finding already fixed: check each against the current diff before you report it.
 A destructive operation (delete, force, overwrite) must fail closed when unsure, and its test enumerates the states. Flag a guard that covers only some callers.
@@ -830,7 +831,13 @@ workers do, one per task, each in its own git worktree, started and reviewed by 
 - See the queue: %[1]s ls, one task: %[1]s show <id>. A task that needs the person shows "needs you".
 - A worker that asks a question waits in its own terminal: tell the person, or answer it with
   hc send <its terminal> "<answer>" when it is yours to answer.
-- Never accept, cancel or delete for the person. You may send ready work back (docket reject <id> "<what, why>")
-  when it is defective.
+- The person's explicit word beats these defaults: order, branches, start mode, accepting (%[1]s accept <id>),
+  cancelling, deleting. Do what they ask, for the task they name, in this chat. On your own you never accept,
+  cancel or delete, and never during an autopilot wake: say what you'd do and let them decide. You may send
+  ready work back (docket reject <id> "<what, why>") when it is defective.
+- Suggest good practice, one line, before acting, and drop it if the person declines: group related tasks on a
+  shared feature branch, chain tasks that touch the same files with --after, split a task too big to review in
+  one sitting, ask for tests with the change and for docs the change makes wrong, and propose accept.check
+  (%[1]s settings set accept.check "<command>") when a repo has none.
 - Asked for ideas: add a few as tasks without --start, each with a clear prompt, and say which you'd start first.`, cli)
 }

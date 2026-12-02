@@ -121,7 +121,7 @@ func TestAnotherAgentDropsTheDefaultModel(t *testing.T) {
 func TestWorkerIsAskedForScreenshotsOffProduction(t *testing.T) {
 	e := newEnv(t)
 	e.add("x", "--start", "auto")
-	for _, want := range []string{"before and after", "never production"} {
+	for _, want := range []string{"BEFORE screenshot first", ".docket/before.png", ".docket/after.png", "Before / After", "never production"} {
 		if !strings.Contains(e.hcLog(), want) {
 			t.Errorf("brief lacks %q", want)
 		}
