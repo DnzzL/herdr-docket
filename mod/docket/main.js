@@ -2,7 +2,7 @@
 // task's machine; this mod keeps no task state of its own.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
-import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings, home } from "herdr";
+import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings, home, hc } from "herdr";
 
 // The app and non-interactive ssh run with a bare PATH: look for docket where it is installed.
 const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "${DOCKET_BIN:-docket}" "$@"', "docket", ...args], opts);
@@ -59,6 +59,7 @@ export default class Docket extends View {
     this.form = null;
     this.pilot = null;      // the focused space's autopilot and captain, from docket
     this.pilotWhy = "";     // why this.pilot is null
+    this.live = null;       // {space, dir}: where the focused space's first terminal is now
     this.pilotEdit = false; // the interval and direction fields are open
     this.captainWhy = "";   // why the last Captain click could not start one
     this.prefs = null;      // the settings view, when open
@@ -103,13 +104,31 @@ export default class Docket extends View {
   projectDir() {
     const sp = this.space();
     if (!sp) return "";
-    // foreground.cwd is where the shell is now; cwd is only where it started.
-    const cwd = (x) => { const t = terminals().find((y) => y.address === x.terminal); return t?.foreground?.cwd || t?.cwd; };
+    if (this.live?.space === sp.id && this.live.dir) return this.live.dir;
+    const cwd = (x) => terminals().find((y) => y.address === x.terminal)?.cwd; // where it started
     for (const tab of sp.tabs ?? []) {
       const dir = panes().filter((x) => x.tab === tab.id).map(cwd).find(Boolean);
       if (dir) return dir;
     }
     return sp.folder ?? "";
+  }
+
+  // Where the space's first terminal is now. `hc ls` only knows where a shell
+  // started; `hc get` reports the foreground process's own folder, which a cd moves.
+  async loadLiveDir() {
+    const sp = this.space();
+    if (!sp) { this.live = null; return; }
+    let term = "";
+    for (const tab of sp.tabs ?? []) {
+      term = panes().filter((x) => x.tab === tab.id).map((x) => x.terminal).find(Boolean) ?? "";
+      if (term) break;
+    }
+    if (!term) { this.live = null; return; }
+    try {
+      const r = await hc(["get", term, "--json"]);
+      const t = JSON.parse(r.stdout);
+      this.live = { space: sp.id, dir: t.foreground?.cwd || t.cwd || "" };
+    } catch (e) { this.live = null; }
   }
 
   // A project is any folder but the home one: docket finds its repo root itself.
@@ -118,6 +137,7 @@ export default class Docket extends View {
   }
 
   async loadPilot() {
+    await this.loadLiveDir();
     const sp = this.space();
     const dir = this.projectDir();
     this.pilotWhy = "";
