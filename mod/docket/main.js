@@ -103,7 +103,8 @@ export default class Docket extends View {
   projectDir() {
     const sp = this.space();
     if (!sp) return "";
-    const cwd = (x) => terminals().find((t) => t.address === x.terminal)?.cwd;
+    // foreground.cwd is where the shell is now; cwd is only where it started.
+    const cwd = (x) => { const t = terminals().find((y) => y.address === x.terminal); return t?.foreground?.cwd || t?.cwd; };
     for (const tab of sp.tabs ?? []) {
       const dir = panes().filter((x) => x.tab === tab.id).map(cwd).find(Boolean);
       if (dir) return dir;
