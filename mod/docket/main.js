@@ -2,7 +2,7 @@
 // task's machine; this mod keeps no task state of its own.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
-import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, checking, window, props, settings, home, hc } from "herdr";
+import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, writeTextFile, appHome, checking, window, props, settings, home, hc } from "herdr";
 
 // The app and non-interactive ssh run with a bare PATH: look for docket where it is installed.
 const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "${DOCKET_BIN:-docket}" "$@"', "docket", ...args], opts);
@@ -601,7 +601,7 @@ export default class Docket extends View {
       const on = { on: task.machine || null };
       const [text, shape] = await Promise.all([readTextFile(task.proof, on).catch(() => null),
         readTextFile(task.proof.replace(/[^/]*$/, "shape.md"), on).catch(() => null)]);
-      if (text && !task.machine) await this.stageImages(task, text);
+      if (text) await this.stageImages(task, text);
       this.proof[key] = text ?? "_The proof file is gone._";
       this.shape[key] = shape;
       cx.notify();
@@ -610,6 +610,9 @@ export default class Docket extends View {
 
   // image() reads from the app home only (~/.config/herdr-app), not from any
   // path on disk: the proof's pictures are copied there, per task, when it loads.
+  // A remote task's pictures come over `exec --on` as base64 (exec has no stdin
+  // and returns text), are written next to their final place, then decoded.
+  imgDir(task) { return `data/docket-proofs/${task.machine ? task.machine + "/" : ""}${task.id}`; }
   imageRefs(text) {
     return [...text.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]
       .filter((m) => !/^[a-z][a-z0-9+.-]*:|^\//i.test(m[2]) && !m[2].includes("..")); // relative, inside the proof folder
@@ -619,30 +622,49 @@ export default class Docket extends View {
     const files = this.imageRefs(text).map((m) => m[2]);
     if (!files.length) return Promise.resolve();
     const dir = task.proof.replace(/[^/]*$/, "");
-    // copy each picture, then print "file<TAB>width<TAB>height" for the PNGs (their IHDR, via od)
-    const sh = 'D="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/docket-proofs/$1"; src=$2; shift 2; for f; do mkdir -p "$D/$(dirname "$f")" && cp -f "$src$f" "$D/$f" || continue; set -- $(od -An -tu1 -N24 "$D/$f"); [ "$1 $2 $3 $4" = "137 80 78 71" ] && printf "%s\t%s\t%s\n" "$f" $((${17}*16777216+${18}*65536+${19}*256+${20})) $((${21}*16777216+${22}*65536+${23}*256+${24})); done';
-    return exec("/bin/sh", ["-c", sh, "sh", task.id, dir, ...files], { timeout: 10000 }).then((r) => {
-      for (const line of (r.stdout ?? "").split("\n")) {
-        const [f, w, h] = line.split("\t");
-        if (f && +w > 0 && +h > 0) this.imgSize[`${task.id}/${f}`] = [+w, +h];
-      }
-    }).catch(() => null);
+    const D = `${appHome()}/${this.imgDir(task)}`;
+    // remote: each picture's base64 into "$D/f.b64" (mode b64), else copied from dir
+    // (mode cp); then print "file<TAB>width<TAB>height" for the PNGs (their IHDR, via od)
+    const sh = 'D=$1; mode=$2; src=$3; shift 3; for f; do mkdir -p "$D/$(dirname "$f")" || continue; if [ "$mode" = b64 ]; then base64 -d < "$D/$f.b64" > "$D/$f"; ok=$?; rm -f "$D/$f.b64"; [ $ok = 0 ] || continue; else cp -f "$src$f" "$D/$f" || continue; fi; set -- $(od -An -tu1 -N24 "$D/$f"); [ "$1 $2 $3 $4" = "137 80 78 71" ] && printf "%s\t%s\t%s\n" "$f" $((${17}*16777216+${18}*65536+${19}*256+${20})) $((${21}*16777216+${22}*65536+${23}*256+${24})); done';
+    const fetched = task.machine ? this.fetchImages(task, dir, D, files) : Promise.resolve(files);
+    return fetched.then((got) => got.length ? exec("/bin/sh", ["-c", sh, "sh", D, task.machine ? "b64" : "cp", dir, ...got], { timeout: 10000 }) : { stdout: "" })
+      .then((r) => {
+        for (const line of (r.stdout ?? "").split("\n")) {
+          const [f, w, h] = line.split("\t");
+          if (f && +w > 0 && +h > 0) this.imgSize[`${this.imgDir(task)}/${f}`] = [+w, +h];
+        }
+      }).catch(() => null);
+  }
+
+  // Reads the pictures on the task's machine as "file\nbase64\n" pairs and writes
+  // each base64 to "$D/f.b64" here; resolves with the files written.
+  async fetchImages(task, dir, D, files) {
+    const sh = 'cd "$1" || exit 1; shift; for f; do [ -f "$f" ] || continue; printf "%s\n" "$f"; base64 < "$f" | tr -d "\n"; echo; done';
+    const r = await exec("/bin/sh", ["-c", sh, "sh", dir, ...files], { on: task.machine, timeout: 30000 });
+    const lines = (r.stdout ?? "").split("\n"), got = [];
+    for (let i = 0; i + 1 < lines.length; i += 2) {
+      const f = lines[i], b64 = lines[i + 1];
+      if (!files.includes(f) || !b64) continue;
+      const tmp = `${D}/${f}.b64`;
+      await exec("/bin/sh", ["-c", 'mkdir -p "$(dirname "$1")" && rm -f "$1"', "sh", tmp]);
+      if (await writeTextFile(tmp, b64, null).then(() => true, () => false)) got.push(f);
+    }
+    return got;
   }
 
   // The proof's Markdown, its images shown: TextView draws no image, so each
   // `![alt](file)` becomes a picture between the text around it. A before
   // picture followed by an after one (by their alt text, only a label between)
-  // sit side by side, captioned. Local tasks only: a remote task's files are
-  // on the other machine, there the image stays a line of text.
+  // sit side by side, captioned. A remote task's pictures are fetched first.
   // A picture's box is its natural height, so it is sized from the PNG's own
   // dimensions and the measured column width: no empty bands around it.
   proofView(task, text, t) {
     const md = (id, x) => TextView.markdown(id, x).selectable(true);
-    const refs = task.machine ? [] : this.imageRefs(text);
+    const refs = this.imageRefs(text);
     if (!refs.length) return md(`dk-proof-${task.id}`, text);
     const pic = (m, width) => {
-      const el = image(`data/docket-proofs/${task.id}/${m[2]}`).rounded(6);
-      const size = this.imgSize[`${task.id}/${m[2]}`];
+      const el = image(`${this.imgDir(task)}/${m[2]}`).rounded(6);
+      const size = this.imgSize[`${this.imgDir(task)}/${m[2]}`];
       if (!size || width < 40) return el.w_full();
       const w = Math.min(width, size[0]);
       return el.w(w).h(Math.round((w * size[1]) / size[0]));

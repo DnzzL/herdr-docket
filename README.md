@@ -372,7 +372,7 @@ moves the core's state too.
 - `scripts/panel-shot.sh` fixtures are `todo` and `cancelled` tasks only: no
   running or review row is rendered by it (`PS_STATE=proof` adds a ready task, open, with an image in its proof). The panel is shown in the
   `docket` layout without the Automations tab. macOS only (tested).
-- A proof's images (`![](file)` next to `proof.md`) show in the panel for tasks on this machine only; a `![Before…]` picture followed by an `![After…]` one (alt text, or `avant`/`après`) sit side by side, captioned. PNGs are sized from their header, other formats fill the width. They are staged: copied to `~/.config/herdr-app/data/docket-proofs/<id>/` (never cleaned). A remote task's images stay a line of text.
+- A proof's images (`![](file)` next to `proof.md`) show in the panel, a remote task's included (read over `exec --on` as base64); a `![Before…]` picture followed by an `![After…]` one (alt text, or `avant`/`après`) sit side by side, captioned. PNGs are sized from their header, other formats fill the width. They are staged: copied to `~/.config/herdr-app/data/docket-proofs/[<machine>/]<id>/` (never cleaned).
 - A cancelled task with unmerged commits keeps its branch, and a failed task
   keeps its worktree until it is cancelled. Resetting the database restarts
   task ids: a new task with an old one's id and title reuses that kept
