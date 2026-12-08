@@ -264,10 +264,10 @@ func (t Task) Resolve(id int, st FindingState, evidence string) (Task, error) {
 	return t, fmt.Errorf("%s has no finding F%d", t.ID, id)
 }
 
-// Verdict ends a review. A fail sends the task back to its worker only when
+// Verdict ends a review. A fail sends the task back to its worker while
 // a finding the task must fix is still open (this round's or an earlier one's)
-// and a fix round is left;
-// otherwise the task goes to the person with its findings.
+// and a fix round is left; past the cap the task goes to the person with its
+// findings. A pass over such a finding is refused.
 func (t Task) Verdict(pass bool) (Task, error) {
 	if t.State != Review {
 		return t, refuse(t, "verdict")
@@ -281,13 +281,17 @@ func (t Task) Verdict(pass bool) (Task, error) {
 	if len(unchecked) > 0 {
 		return t, fmt.Errorf("verdict: mark %s fixed, wontfix or open first (resolve)", strings.Join(unchecked, ", "))
 	}
-	if !pass && t.Round <= t.Rounds && t.blocking() {
+	if pass && t.Blocking() {
+		return t, errors.New("verdict: pass refused while a finding the task must fix is open: fail, or resolve it")
+	}
+	if !pass && t.Round <= t.Rounds && t.Blocking() {
 		return t.move(Running, fmt.Sprintf("fixing review round %d", t.Round)), nil
 	}
 	return t.move(Ready, "ready to accept"), nil
 }
 
-func (t Task) blocking() bool {
+// Blocking says a finding the task must fix is still open.
+func (t Task) Blocking() bool {
 	for _, f := range t.Findings {
 		if f.State == FindingOpen && slices.Contains(t.MustFix, f.Level) {
 			return true

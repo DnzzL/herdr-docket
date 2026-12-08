@@ -4,6 +4,8 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
+- Review loops until no `must_fix` finding is open, at most `review.rounds` fix rounds (default 5, was 1). A task left with open `must_fix` findings is never merged by `merge = "auto"` or `"checks"`: you are told it needs you. A reviewer's `verdict pass` over such a finding is refused.
+- A proof opens with "What you should now know" (decision and rejected alternative, domain term, business rule). Workers read and update `CONTEXT.md` and `docs/adr/` when the repo has them; reviewers flag a drifting term or a decision without an ADR; a decision in a reject gets recorded.
 - The panel shows a remote task's proof images (e.g. on devbox), not a line of text.
 - A space owns its captain and its autopilot (ADR 0009): `docket captain|autopilot --space ID`, state keyed by (repo, space), adoption of the repo's live captain with its autopilot setting, `DOCKET_SPACE` for a captain's `note`. `docket captains [--json]` lists them by repo and space. `--repo` expands `~`.
 - The panel is rebuilt around the focused space: its project (repo of its first terminal), a Captain button (Focus / Start / Retry with the reason), an Autopilot switch with its interval and direction, tasks grouped by what needs you, Settings "Applies to" Everywhere or this space. The list of repos' captains and the folder picker are gone.

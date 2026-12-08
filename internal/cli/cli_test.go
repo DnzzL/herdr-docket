@@ -230,8 +230,9 @@ func TestReviewFailFixPassAccept(t *testing.T) {
 
 func TestReviewRoundsExhaustedGoesReadyWithFindings(t *testing.T) {
 	e := newEnv(t)
+	e.config("[review]\nrounds = 1\n")
 	id := e.add("x", "--start", "auto")
-	for i := range 2 { // default: one fix round, so the second blocking review stops
+	for i := range 2 { // one fix round, so the second blocking review stops
 		e.ok(worker(id), "ready", "--proof", e.proof())
 		if i == 1 {
 			e.ok(reviewer(id), "resolve", "F1", "open", "login.go:9 still breaks")
@@ -688,5 +689,48 @@ func TestSendRefusesReadyAndDone(t *testing.T) {
 	}
 	if strings.Contains(strings.TrimPrefix(e.hcLog(), before), "send ") {
 		t.Fatal("a refused send reached a terminal")
+	}
+}
+
+func TestAutoMergeLeavesATaskWithOpenMustFixFindingsToThePerson(t *testing.T) {
+	for _, merge := range []string{`merge = "auto"`, "pr = true\nmerge = \"checks\""} {
+		t.Run(merge, func(t *testing.T) {
+			e := newEnv(t)
+			e.config(merge + "\n[review]\nrounds = 0\n")
+			e.gitRepo()
+			origin := filepath.Join(e.dir, "origin.git")
+			e.git(e.dir, "init", "-q", "--bare", origin)
+			e.git(e.repo, "remote", "add", "origin", origin)
+			e.git(e.repo, "push", "-q", "origin", "main")
+			os.WriteFile(filepath.Join(e.hc, "checks"), []byte(`[{"name":"test","bucket":"pass"}]`), 0o644) // green CI
+			id := e.add("x", "--start", "auto")
+			tk := e.show(id)
+			e.commit(tk.Worktree, "feature.txt", "done")
+			e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+			e.ok(reviewer(id), "finding", "blocker", "breaks login")
+			e.ok(reviewer(id), "verdict", "fail") // no fix round left
+			e.ok(nil, "tick")
+			e.wantState(id, "ready")
+			if n := e.read("notified"); !strings.Contains(n, "needs you: 1 must-fix finding left") {
+				t.Errorf("not told: %q", n)
+			}
+		})
+	}
+}
+
+func TestAPassWithAnOpenMustFixFindingIsRefused(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.ok(reviewer(id), "finding", "major", "cache never expires")
+	if _, _, code := e.run(reviewer(id), "verdict", "pass"); code == 0 {
+		t.Fatal("pass accepted over an open major finding")
+	}
+	e.wantState(id, "review")
+}
+
+func TestReviewLoopsUpToFiveFixRoundsByDefault(t *testing.T) {
+	if s := newEnv(t).settings(); s["review.rounds"].Value != "5" {
+		t.Fatalf("review.rounds default %+v, want 5", s["review.rounds"])
 	}
 }

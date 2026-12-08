@@ -37,12 +37,16 @@ One problem a reviewer reports, at a level: blocker, major or minor. It has
 an id and a state (open, fixed, wontfix); a later round marks it.
 
 **Round**:
-One review. `rounds` is how many fix rounds a review may ask for, and
-`must_fix` is the levels that send a task back.
+One review. Review and fix loop until no finding at a `must_fix` level is
+open; `rounds` caps the fix rounds. Past the cap the task is ready with its
+findings, waits on the person, and is never merged on its own. A reviewer
+cannot pass over an open `must_fix` finding.
 
 **Proof**:
-The worker's Markdown account of what changed and how it was checked. docket
-keeps a copy outside the worktree.
+The worker's Markdown account of what changed and how it was checked. It opens
+with "What you should now know": at most three bullets (a decision and the
+alternative rejected, a domain term, a business rule) for the person to keep
+in mind. docket keeps a copy outside the worktree.
 
 **Needs you**:
 A task waiting on the person, with its reason: `accept` (ready: green, good

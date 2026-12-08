@@ -451,6 +451,14 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 		return a.Tell(ctx, t, act.RejectNote(t, c.bin))
 	case to == task.Review:
 		return a.StartReviewer(ctx, t)
+	case to == task.Ready && t.Blocking():
+		n := 0
+		for _, f := range t.OpenFindings() {
+			if slices.Contains(t.MustFix, f.Level) {
+				n++
+			}
+		}
+		c.notify(ctx, a, t, fmt.Sprintf("needs you: %d must-fix finding%s left after %d review rounds", n, map[bool]string{true: "s"}[n > 1], t.Round))
 	case to == task.Ready:
 		if a.Cfg.Merge != "auto" {
 			c.notify(ctx, a, t, "ready to accept")
@@ -1081,7 +1089,7 @@ func (c *cmd) acceptTask(ctx context.Context, t task.Task) error {
 func (c *cmd) checkPRs(ctx context.Context, tasks []task.Task) error {
 	var errs []error
 	for _, t := range tasks {
-		if t.State != task.Ready || t.PR == "" {
+		if t.State != task.Ready || t.PR == "" || t.Blocking() { // open must-fix findings: the person decides
 			continue
 		}
 		a, err := c.actFor(t.Repo)

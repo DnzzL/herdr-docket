@@ -81,7 +81,7 @@ Never accept, merge, cancel or delete for the person. Report in one or two lines
 
 type Review struct {
 	On      bool     `toml:"on"`
-	Rounds  int      `toml:"rounds"`   // fix rounds a review may ask for
+	Rounds  int      `toml:"rounds"`   // cap on fix rounds: past it, open findings go to the person
 	MustFix []string `toml:"must_fix"` // finding levels the worker must fix
 	Agent   string   `toml:"agent"`
 	Model   string   `toml:"model"`
@@ -116,7 +116,7 @@ func Default() Config {
 		IdleAfter:  "10m",
 		Captain:    Role{Agent: "claude", Model: "sonnet", Effort: "low"},
 		Autopilot:  Autopilot{Every: "60m", Rules: Rules},
-		Review:     Review{On: true, Rounds: 1, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high"},
+		Review:     Review{On: true, Rounds: 5, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high"},
 		Agents: map[string]Agent{
 			"claude": {Command: []string{"claude", "--model", "{model}", "--effort", "{effort}"}, Models: []string{"opus", "sonnet", "haiku", "fable"}},
 			"pi":     {Command: []string{"pi", "--model", "{model}", "--thinking", "{effort}"}},

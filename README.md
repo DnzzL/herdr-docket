@@ -14,6 +14,13 @@ worker also draws its shape (`.docket/shape.md`: a call, component or file
 tree, as a diff), shown folded above Changes; the reviewer checks it against
 the diff.
 
+A proof opens with "What you should now know": at most three bullets, the
+decision taken and the alternative rejected, a new domain term, a business
+rule touched. When the repo has `CONTEXT.md` or `docs/adr/`, the worker reads
+them and records new terms and decisions there, and the reviewer flags a term
+that drifts or a decision without an ADR. A decision you give in a reject is
+recorded the same way.
+
 ```text
 todo ──start──▶ queued ──free slot──▶ running ──ready──▶ review ──pass──▶ ready ──accept──▶ done
  (idea)                                  ▲                 │ fail                  │ reject
@@ -304,7 +311,8 @@ check_timeout = "10m"
 
 [review]
 on = true
-rounds = 1                         # fix rounds a review may ask for
+rounds = 5                         # review and fix until no must_fix finding is open, at most this many fix rounds;
+                                   # past it the task waits on you and is never merged on its own
 must_fix = ["blocker", "major"]
 agent = "claude"
 model = "opus"
