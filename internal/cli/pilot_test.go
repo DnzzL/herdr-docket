@@ -573,3 +573,46 @@ func TestACaptainNotesProgressOnItsSpacesPilot(t *testing.T) {
 		t.Fatalf("note landed elsewhere: %+v", p)
 	}
 }
+
+func TestFreshCaptainReplacesTheLiveOneAndKeepsItsAutopilot(t *testing.T) {
+	for _, space := range []string{"", "sp-a"} {
+		t.Run("space="+space, func(t *testing.T) {
+			e := newEnv(t)
+			args := func(extra ...string) []string {
+				a := []string{"captain", "--repo", e.repo}
+				if space != "" {
+					a = append(a, "--space", space)
+				}
+				return append(a, extra...)
+			}
+			old := strings.TrimSpace(e.ok(nil, args()...))
+			on := []string{"autopilot", "on", "--repo", e.repo, "--every", "1h"}
+			if space != "" {
+				on = append(on, "--space", space)
+			}
+			e.ok(nil, on...)
+			fresh := strings.TrimSpace(e.ok(nil, args("--fresh")...))
+			log := e.hcLog()
+			if fresh == old || !strings.Contains(log, "kill "+old) {
+				t.Fatalf("fresh %s, old %s:\n%s", fresh, old, log)
+			}
+			if strings.Count(log, "Write titles and prompts in English") != 2 || !strings.Contains(log, "fresh captain") {
+				t.Errorf("the fresh captain lacks its brief or its note:\n%s", log)
+			}
+			p := e.pilot()
+			if space != "" {
+				p = e.spacePilot(space)
+			}
+			if p.Captain != fresh || !p.On {
+				t.Fatalf("pilot %+v, want captain %s with autopilot on", p, fresh)
+			}
+		})
+	}
+}
+
+func TestFreshCaptainStartsOneWhenNoneRuns(t *testing.T) {
+	e := newEnv(t)
+	if addr := strings.TrimSpace(e.ok(nil, "captain", "--repo", e.repo, "--fresh")); addr != "t1" {
+		t.Fatalf("got %q, want a new captain t1", addr)
+	}
+}

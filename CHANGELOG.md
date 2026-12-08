@@ -4,6 +4,7 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
+- `docket captain --fresh` and the panel's Fresh button replace a captain whose chat grew too long: same brief and autopilot, an empty chat.
 - `accept` stops what still runs in a task's worktree (a dev server recreated its folders) and removes the folder when no file is left; a file keeps it, reported.
 - The panel shows a task's Shape open, above its proof. Settings say "Before the work" and "Before it says ready", and Fix rounds is a cap.
 - Review loops until no `must_fix` finding is open, at most `review.rounds` fix rounds (default 5, was 1). A task left with open `must_fix` findings is never merged by `merge = "auto"` or `"checks"`: you are told it needs you. A reviewer's `verdict pass` over such a finding is refused.

@@ -38,7 +38,8 @@ func (c *cmd) captain(ctx context.Context, args []string) error {
 	var hints multi
 	fs.Var(&hints, "hint", "")
 	focus := fs.String("focus", "", "")
-	if _, err := parse(fs, args, 0, "only --repo DIR, --space ID, --claim ID, --hint DIR and --focus DIR"); err != nil {
+	fresh := fs.Bool("fresh", false, "")
+	if _, err := parse(fs, args, 0, "only --repo DIR, --space ID, --claim ID, --hint DIR, --focus DIR and --fresh"); err != nil {
 		return err
 	}
 	dir, err := c.repoRoot(ctx, *repo)
@@ -48,7 +49,14 @@ func (c *cmd) captain(ctx context.Context, args []string) error {
 	if dir, err = c.resolveRepo(ctx, dir, hints, *focus); err != nil {
 		return err
 	}
-	addr, err := c.ensureCaptain(ctx, dir, *space, *claim)
+	note := ""
+	if *fresh {
+		if err := c.retireCaptain(ctx, dir, *space); err != nil {
+			return err
+		}
+		note = "You are a fresh captain: the previous one's chat is gone. The queue is in docket ls; ask the person what is pending."
+	}
+	addr, err := c.ensureCaptain(ctx, dir, *space, *claim, note)
 	if err != nil {
 		return err
 	}
@@ -60,7 +68,30 @@ func (c *cmd) captain(ctx context.Context, args []string) error {
 // if none runs. Each space owns its own (ADR 0009); no space ("") is the
 // repo-level one. A space with none first adopts the live captain of its repo
 // that no other space holds.
-func (c *cmd) ensureCaptain(ctx context.Context, repo, space, claim string) (string, error) {
+// retireCaptain ends the live captain of repo in space, if any, and forgets
+// it, keeping the autopilot setting: the next ensureCaptain starts a fresh one.
+func (c *cmd) retireCaptain(ctx context.Context, repo, space string) error {
+	a, err := c.actFor(repo)
+	if err != nil {
+		return err
+	}
+	key := store.PilotKey(repo, space)
+	var old string
+	if err := c.st.Do(ctx, func(x *store.Tx) error {
+		p, err := x.Pilot(key)
+		if err != nil || p.Captain == "" {
+			return err
+		}
+		old, p.Captain = p.Captain, ""
+		return x.PutPilot(key, p)
+	}); err != nil {
+		return err
+	}
+	a.Kill(ctx, old) // after the write: run from the captain itself, this ends the caller
+	return nil
+}
+
+func (c *cmd) ensureCaptain(ctx context.Context, repo, space, claim, note string) (string, error) {
 	a, err := c.actFor(repo)
 	if err != nil {
 		return "", err
@@ -84,7 +115,7 @@ func (c *cmd) ensureCaptain(ctx context.Context, repo, space, claim string) (str
 			return addr, err
 		}
 	}
-	addr, err := a.StartCaptain(ctx, repo, space, task.Prefix(filepath.Base(repo)), "")
+	addr, err := a.StartCaptain(ctx, repo, space, task.Prefix(filepath.Base(repo)), note)
 	if err != nil {
 		return "", err
 	}
