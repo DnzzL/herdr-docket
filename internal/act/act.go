@@ -700,9 +700,9 @@ Report with docket (already set up for you):
 - Blocked on a decision only the person can make: set your status to "needs you: <question and numbered options>", then ask in this chat and wait.
 - Run the project's checks before you say you're done.
 - If you change what people see (a screen, a page, a printed output): take the BEFORE screenshot first, on the unchanged code, then the AFTER one, same screen, size and data, from a local or preview run, never production. Save them as .docket/before.png and .docket/after.png (a pair per screen, a clear suffix for more). In the proof, under a "Before / After" heading, show each pair labelled **Before** and **After**. A change people see without its pair is not ready: if you really can't, say why under "Not proven".%[2]s%[3]s
-- When done, write .docket/proof.md in your folder, in Markdown: what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked.
+- When done, write .docket/proof.md in your folder, in Markdown. It opens with "## What you should now know": at most three bullets the person must keep in mind, each only when it applies: "Decision: <what you chose> over <the alternative you rejected>, because <why>", "Term: <a domain term added or changed>", "Invariant: <a business rule the change relies on or moves>"; "Nothing new." when none applies. Then what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked.
 - If the change spans several files or changes a structure, also write .docket/shape.md: the smallest view of its shape, in a few lines of fenced text, diff or tsx blocks (no Mermaid, no HTML). A call tree, a component tree or a file tree, as a diff when the shape already existed; one short sentence before each block, lines under 50 characters (it is read in a narrow panel). Then run: %[1]s ready --proof .docket/proof.md
-`, a.Docket, a.prStep(), panelStep(t.Worktree))
+`, a.Docket, a.prStep(), panelStep(t.Worktree)+domainStep(t.Worktree))
 	if s := strings.TrimSpace(a.Cfg.Task.Setup); s != "" {
 		fmt.Fprintf(&b, "\nBefore the work: %s\n", s)
 	}
@@ -721,6 +721,41 @@ func (a Act) prStep() string {
 - docket opens a pull request for your branch. Before ready, write .docket/pr.md: its first line is the title
   (a Conventional Commit, without the task id), then a blank line, then the body written with the pr skill
   (~/.agents/skills/pr/SKILL.md). Don't push or open the pull request yourself.`
+}
+
+// domainDocs lists the domain docs the worktree carries: CONTEXT.md (its
+// terms) and docs/adr/ (its decisions).
+func domainDocs(worktree string) (docs []string) {
+	for _, d := range []string{"CONTEXT.md", "docs/adr/"} {
+		if _, err := os.Stat(filepath.Join(worktree, d)); err == nil {
+			docs = append(docs, d)
+		}
+	}
+	return docs
+}
+
+// domainStep points the worker at the repo's domain docs, when it has some.
+func domainStep(worktree string) string {
+	docs := domainDocs(worktree)
+	if len(docs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(`
+- Read %s before you code: use their terms and follow their decisions. A new or changed term goes in CONTEXT.md, a decision hard to undo gets an ADR in docs/adr/, in this branch.`, strings.Join(docs, " and "))
+}
+
+// domainReview has the reviewer check the change against the repo's domain docs.
+func domainReview(worktree string) string {
+	var b strings.Builder
+	for _, d := range domainDocs(worktree) {
+		switch d {
+		case "CONTEXT.md":
+			b.WriteString("A term that drifts from CONTEXT.md or contradicts it is major.\n")
+		case "docs/adr/":
+			b.WriteString("A change against an ADR in docs/adr/, or a structural decision without an ADR, is major.\n")
+		}
+	}
+	return b.String()
 }
 
 // panelStep tells the worker how to prove a Tasks-panel change, when the
@@ -752,12 +787,13 @@ Report what the change broke, left undone or added beyond the task, each with it
   %[1]s finding blocker|major|minor "<what, where, why>"
 blocker: breaks or loses people's work, or unsafe. major: someone would hit it, or a claim in the proof is false. minor: rarely hit, or style.
 If .docket/shape.md sits next to the proof, check it matches the diff: a shape that misstates the change is major.
-A change to what people see needs a before/after screenshot pair in the proof (same screen, taken on main then on the branch): a missing pair, or an "after" that does not show the claimed change, is major.
+The proof opens with "What you should now know": a false bullet, or "Nothing new." over a decision, a domain term or a business rule the diff changes, is major.
+%[5]sA change to what people see needs a before/after screenshot pair in the proof (same screen, taken on main then on the branch): a missing pair, or an "after" that does not show the claimed change, is major.
 The worker must fix: %[3]s.
 Don't re-raise a finding already fixed: check each against the current diff before you report it.
 A destructive operation (delete, force, overwrite) must fail closed when unsure, and its test enumerates the states. Flag a guard that covers only some callers.
 Then end the review with: %[1]s verdict pass|fail
-`, a.Docket, t.Proof, strings.Join(a.Cfg.Review.MustFix, ", "), earlier(t, a.Docket))
+`, a.Docket, t.Proof, strings.Join(a.Cfg.Review.MustFix, ", "), earlier(t, a.Docket), domainReview(t.Worktree))
 	if s := strings.TrimSpace(a.Cfg.Review.Rules); s != "" {
 		fmt.Fprintf(&b, "Also check: %s\n", s)
 	}
@@ -802,7 +838,7 @@ func FixNote(t task.Task, cli string) string {
 
 // RejectNote is what the worker is told when the person sends the work back.
 func RejectNote(t task.Task, cli string) string {
-	return fmt.Sprintf("The person sent the work back: %s\nDo it, commit, update .docket/proof.md, then run %s ready --proof .docket/proof.md again.",
+	return fmt.Sprintf("The person sent the work back: %s\nDo it, commit, update .docket/proof.md, then run %s ready --proof .docket/proof.md again. If this carries a decision of the person, record it where the repo keeps decisions (docs/adr/, CONTEXT.md) and as a Decision bullet in the proof.",
 		t.Feedback[len(t.Feedback)-1], cli)
 }
 

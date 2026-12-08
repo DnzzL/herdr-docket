@@ -696,3 +696,54 @@ func TestPRMergeBringsTheLocalFeatureBaseUpToDate(t *testing.T) {
 		t.Errorf("task two's worktree lacks one.txt: %q", got)
 	}
 }
+
+func TestBriefsTeachThePersonAndPointAtTheRepoDomainDocs(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.commit(e.repo, "CONTEXT.md", "**Lead**: a contact not yet qualified.")
+	os.MkdirAll(filepath.Join(e.repo, "docs", "adr"), 0o755)
+	e.commit(e.repo, "docs/adr/0001-x.md", "# x")
+	id := e.add("x", "--start", "auto")
+	tk := e.show(id)
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	log := e.hcLog()
+	for _, want := range []string{
+		"## What you should now know",        // worker writes it
+		"Read CONTEXT.md and docs/adr/",      // worker reads the domain docs
+		"term that drifts from CONTEXT.md",   // reviewer checks the vocabulary
+		"structural decision without an ADR", // reviewer checks decisions
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("briefs lack %q:\n%s", want, log)
+		}
+	}
+}
+
+func TestBriefsSkipDomainDocsARepoDoesNotHave(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto")
+	tk := e.show(id)
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	log := e.hcLog()
+	if !strings.Contains(log, "## What you should now know") {
+		t.Errorf("worker brief lacks the knowledge section:\n%s", log)
+	}
+	for _, no := range []string{"CONTEXT.md", "docs/adr"} {
+		if strings.Contains(log, no) {
+			t.Errorf("briefs cite %q in a repo without it:\n%s", no, log)
+		}
+	}
+}
+
+func TestARejectAsksToRecordThePersonsDecision(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.ok(nil, "reject", id, "drop the backfill")
+	if log := e.hcLog(); !strings.Contains(log, "a decision of the person") {
+		t.Errorf("reject note does not ask to record the decision:\n%s", log)
+	}
+}
