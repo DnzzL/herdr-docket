@@ -496,9 +496,11 @@ func (a Act) MergePR(ctx context.Context, t task.Task) error {
 			return err
 		}
 	}
-	git(ctx, t.Repo, "worktree", "remove", "--force", t.Worktree) //nolint:errcheck // cleanup
-	git(ctx, t.Repo, "branch", "-D", t.Branch)                    //nolint:errcheck
-	git(ctx, t.Repo, "push", "origin", "--delete", t.Branch)      //nolint:errcheck
+	if err := dropWorktree(ctx, t); err != nil {
+		fmt.Fprintf(os.Stderr, "docket: %s: %v\n", t.ID, err) // merged: what is left is reported, never fatal
+	}
+	git(ctx, t.Repo, "branch", "-D", t.Branch)               //nolint:errcheck
+	git(ctx, t.Repo, "push", "origin", "--delete", t.Branch) //nolint:errcheck
 	if head, err := git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD"); err == nil && head == t.Base {
 		git(ctx, t.Repo, "pull", "--ff-only", "origin", t.Base) //nolint:errcheck // a dirty checkout stays as is
 	} else {
@@ -634,7 +636,7 @@ func (a Act) fastForward(ctx context.Context, t task.Task, tip string) error {
 		}
 		return err
 	}
-	if _, err := git(ctx, t.Repo, "worktree", "remove", "--force", t.Worktree); err != nil {
+	if err := dropWorktree(ctx, t); err != nil {
 		return err
 	}
 	_, err = git(ctx, t.Repo, "branch", "-D", t.Branch) // merged into the base just above

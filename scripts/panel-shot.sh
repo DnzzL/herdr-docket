@@ -6,7 +6,7 @@
 #   scripts/panel-shot.sh [out.png] [--live]
 #   --live: panel reads a COPY of your task list (default: 3 fixture tasks)
 #   PS_STATE=on|all|nofolder|fail|proof: autopilot on / scope All / space without folder / docket failing /
-#     a ready task open, its proof with an image
+#     a ready task open, its shape and its proof with an image
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=.docket/panel.png; live=0
@@ -29,7 +29,7 @@ trap cleanup EXIT
 trap "exit 130" INT TERM
 
 mkdir -p "$T/mods" "$T/layouts" "$T/state" "$T/data"
-for m in docket docket-artifacts docket-tabs; do ln -s "$root/mod/$m" "$T/mods/$m"; done
+for m in docket docket-artifacts docket-graph docket-tabs; do [ -d "$root/mod/$m" ] && ln -s "$root/mod/$m" "$T/mods/$m"; done
 if [ "${PS_STATE:-}" = all ]; then # no click command: start the copy of the mod on scope All
 	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
 	sed -i '' 's/this.scope = "space"; *\/\/ "space"/this.scope = "all"; \/\/ "space"/' "$T/mods/docket/main.js"
@@ -79,6 +79,7 @@ png(sys.argv[1] + "/before.png", lambda x, y: (200, y * 255 // h, 120))
 png(sys.argv[1] + "/after.png", lambda x, y: (x * 255 // w, y * 255 // h, 160))
 PY
 	printf 'Fixture: the screen, before and after.\n\n## Before / After\n\n**Before**\n\n![Before](before.png)\n\n**After**\n\n![After](after.png)\n\n## Not proven\n- nothing\n' > "$T/proof/proof.md"
+	printf 'The new call path.\n\n```diff\n accept\n-  worktree remove\n+  dropWorktree\n+    stopProcesses\n+    clearDir\n```\n' > "$T/proof/shape.md"
 	(cd "$repo" && docket add "Fixture: ready with a screenshot" --prompt "x" >/dev/null)
 	rid=$(cd "$repo" && docket ls --json | jq -r '.[]|select(.title|test("ready with a screenshot"))|.id')
 	sqlite3 "$DOCKET_DB" "update tasks set data = json_set(data, '$.state', 'ready', '$.proof', '$T/proof/proof.md') where id = '$rid'"
