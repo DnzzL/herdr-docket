@@ -11,7 +11,7 @@ A task's Changes list each file against the base branch, folded, with
 lockfiles marked generated. After a fix round, "Since last review" shows only
 what the worker changed since the previous ready. When a change spans several files, the
 worker also draws its shape (`.docket/shape.md`: a call, component or file
-tree, as a diff), shown folded above Changes; the reviewer checks it against
+tree, as a diff), shown open above the proof; the reviewer checks it against
 the diff.
 
 A proof opens with "What you should now know": at most three bullets, the
@@ -103,7 +103,9 @@ Or ask the captain. A herdr **space** owns its captain and its autopilot
 belong to the repo, so two spaces on one repo share them. The panel's head shows
 the space's project (the repo of its first terminal, the place herdr names the
 space after, so the sidebar and docket agree), a **Captain** button (Focus when
-one runs, Start otherwise, Retry with the reason on screen when it cannot start)
+one runs, Start otherwise, Retry with the reason on screen when it cannot start),
+a **Fresh** button when one runs (a new captain replaces it: same brief and
+autopilot, an empty chat; `docket captain --fresh`)
 and an **Autopilot** switch with one line saying what it does; "edit" opens the
 interval and the direction. A space with no captain adopts the live captain of
 its repo that no other space holds, autopilot setting included (the repo-level
