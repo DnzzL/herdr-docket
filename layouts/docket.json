@@ -118,6 +118,11 @@
                   "icon": "mods/docket-artifacts/proofs.svg"
                 },
                 {
+                  "id": "docket-graph",
+                  "label": "Graph",
+                  "icon": "mods/docket-graph/graph.svg"
+                },
+                {
                   "id": "automations",
                   "label": "Automations",
                   "icon": "mods/automations/automations.svg"
@@ -201,6 +206,13 @@
                       "type": "block",
                       "content": {
                         "mod": "docket-artifacts"
+                      }
+                    },
+                    {
+                      "id": "docket-graph",
+                      "type": "block",
+                      "content": {
+                        "mod": "docket-graph"
                       }
                     },
                     {

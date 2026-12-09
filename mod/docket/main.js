@@ -2,7 +2,7 @@
 // task's machine; this mod keeps no task state of its own.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
-import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, writeTextFile, appHome, checking, window, props, settings, home, hc } from "herdr";
+import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, writeTextFile, appHome, checking, window, props, settings, home, hc, shared, setShared } from "herdr";
 
 // The app and non-interactive ssh run with a bare PATH: look for docket where it is installed.
 const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "${DOCKET_BIN:-docket}" "$@"', "docket", ...args], opts);
@@ -507,6 +507,13 @@ export default class Docket extends View {
   render(cx) {
     const t = theme();
     const overlay = props()?.overlay;
+    const want = shared("docket.open"); // the Graph panel asks for a task's detail
+    if (want) {
+      setShared("docket.open", null);
+      this.open = want; this.message = "";
+      const task = this.openTask();
+      if (task) this.loadProof(task, cx);
+    }
     const root = v_flex().id("docket").size_full().bg(t.surface).text_color(t.foreground).text_size(13)
       .when(Boolean(overlay), (el) => el.w(420).h(620)); // an overlay sizes to its content: give the list room
     const open = this.openTask();
