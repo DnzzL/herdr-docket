@@ -25,7 +25,7 @@ busy".
 **There is no inheritance between roles.** A role file is plain markdown anyone
 can write; a mechanism for two files is not a mechanism worth having.
 
-**Status:** accepted
+**Status:** superseded by [0007](0007-v2-is-a-rewrite-on-hc-and-sqlite.md) (v2 drops the queue backends)
 
 ## Considered options
 

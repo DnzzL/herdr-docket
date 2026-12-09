@@ -1,0 +1,299 @@
+// Package config reads ~/.config/docket/config.toml: global settings, then a
+// [repos."<path>"] table per repo that overrides only the keys it sets.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+type Config struct {
+	MaxRunning int                       `toml:"max_running"`
+	Worktrees  string                    `toml:"worktrees"`  // where task worktrees go
+	PR         bool                      `toml:"pr"`         // a GitHub pull request per task, merged on accept
+	Merge      string                    `toml:"merge"`      // ask | checks | auto
+	IdleAfter  string                    `toml:"idle_after"` // a Go duration: how long an idle worker may sit on a running task
+	Captain    Role                      `toml:"captain"`
+	Autopilot  Autopilot                 `toml:"autopilot"`
+	Worker     Role                      `toml:"worker"`
+	Review     Review                    `toml:"review"`
+	Task       Task                      `toml:"task"`
+	Accept     Accept                    `toml:"accept"`
+	Agents     map[string]Agent          `toml:"agents"`
+	Notify     Notify                    `toml:"notify"`
+	Repos      map[string]toml.Primitive `toml:"repos"`
+
+	md         toml.MetaData
+	everywhere map[string]string            // set from docket settings, over the file's globals
+	over       map[string]map[string]string // set from docket settings per repo, over its table
+	fileOnly   *Config                      // the globals before everywhere
+}
+
+type Role struct {
+	Agent  string `toml:"agent"`
+	Model  string `toml:"model"`
+	Effort string `toml:"effort"`
+}
+
+// Task is what every worker is told beyond its task.
+type Task struct {
+	Setup  string `toml:"setup"`  // steps before the work (devenv shell, copy .env…)
+	Finish string `toml:"finish"` // steps before it says ready (run the checks…)
+}
+
+// Accept is what accept does before it merges.
+type Accept struct {
+	Check        string `toml:"check"`         // shell command run on a clean checkout of the rebased tip; none by default
+	CheckTimeout string `toml:"check_timeout"` // a Go duration: how long the check may run
+}
+
+type Autopilot struct {
+	Every string `toml:"every"` // a Go duration: "60m", "2h"
+	Rules string `toml:"rules"` // what the captain must keep to on every wake
+}
+
+// Rules is the autopilot's default: shepherdr's starter, for docket.
+const Rules = `You run autopilot for this repo: move it forward economically. Progress, not activity.
+Follow the direction; with none, infer what matters most from the project's state.
+Decide yourself and state your choice in one line. Never ask the person during a wake.
+
+Each wake, in order:
+1. Unblock: answer workers, retry a failure only with new information, never twice the same way.
+2. Ready work: read its diff and proof yourself. Defective: docket reject <id> "<what, why>".
+   Sound: say so in one line. Accepting stays the person's.
+3. Start queued tasks with a clear brief; never duplicate work or exceed capacity.
+4. New work only if worth it: security and data, bugs, asked-for features, reliability, tests, UX, docs.
+   At most 2 new tasks per wake, none while 3 wait on the person.
+   Each brief says what, why, how, done when, and how it is checked.
+5. Save progress: docket autopilot note "<done, decided, next>".
+
+Stop only for what needs the person's authority: money, deploys, pushes to main, messages to others,
+deleting data, secrets, or the same problem after two different tries. Don't do it:
+docket notify "<one line>", then carry on with other work.
+Never accept, merge, cancel or delete for the person. Report in one or two lines; nothing worth doing: say nothing.`
+
+type Review struct {
+	On      bool     `toml:"on"`
+	Rounds  int      `toml:"rounds"`   // cap on fix rounds: past it, open findings go to the person
+	MustFix []string `toml:"must_fix"` // finding levels the worker must fix
+	Agent   string   `toml:"agent"`
+	Model   string   `toml:"model"`
+	Effort  string   `toml:"effort"`
+	Rules   string   `toml:"rules"` // what every reviewer checks besides the task
+}
+
+// Agent is how to start one harness interactively. "{model}" and "{effort}"
+// in Command are the task's; an empty one drops its argument and the flag
+// before it. The brief is appended as the last argument.
+type Agent struct {
+	Command []string `toml:"command"`
+	Models  []string `toml:"models"` // offered in the panel; any other still works
+}
+
+// Efforts are the reasoning levels an agent with "{effort}" accepts.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// Notify runs Command through sh with $DOCKET_TITLE and $DOCKET_MSG set.
+// Values travel only in the environment, never in the command text.
+type Notify struct {
+	Command string `toml:"command"`
+}
+
+func Default() Config {
+	return Config{
+		MaxRunning: 4,
+		Worktrees:  "~/.herdr/worktrees",
+		Worker:     Role{Agent: "claude", Model: "sonnet", Effort: "medium"},
+		Merge:      "ask",
+		Accept:     Accept{CheckTimeout: "10m"},
+		IdleAfter:  "10m",
+		Captain:    Role{Agent: "claude", Model: "sonnet", Effort: "low"},
+		Autopilot:  Autopilot{Every: "60m", Rules: Rules},
+		Review:     Review{On: true, Rounds: 5, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high"},
+		Agents: map[string]Agent{
+			"claude": {Command: []string{"claude", "--model", "{model}", "--effort", "{effort}"}, Models: []string{"opus", "sonnet", "haiku", "fable"}},
+			"pi":     {Command: []string{"pi", "--model", "{model}", "--thinking", "{effort}"}},
+			"codex":  {Command: []string{"codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"}},
+			"vibe":   {Command: []string{"vibe", "--trust", "--agent", "auto-approve"}}, // model: vibe's own active_model
+		},
+		Notify: Notify{Command: `osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")'`},
+	}
+}
+
+// Load reads the file at path over the defaults. A missing file is the defaults.
+func Load(path, home string) (Config, error) {
+	c := Default()
+	c.Worktrees = Expand(c.Worktrees, home) // with no file too
+	md, err := toml.DecodeFile(path, &c)
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return c, fmt.Errorf("config %s: %v", path, err)
+	}
+	if un := md.Undecoded(); len(un) > 0 {
+		var bad []string
+		for _, k := range un {
+			if len(k) == 0 || k[0] != "repos" {
+				bad = append(bad, k.String())
+			}
+		}
+		if len(bad) > 0 {
+			return c, fmt.Errorf("config %s: unknown keys %s", path, strings.Join(bad, ", "))
+		}
+	}
+	c.dropModels(func(k string) bool { return md.IsDefined(strings.Split(k, ".")...) })
+	c.md = md
+	c.Worktrees = Expand(c.Worktrees, home)
+	repos := map[string]toml.Primitive{}
+	for k, v := range c.Repos {
+		repos[canonical(Expand(k, home))] = v
+	}
+	c.Repos = repos
+	return c, c.validate()
+}
+
+// For returns the settings for repo: the globals with its table laid over.
+func (c Config) For(repo string) (Config, error) {
+	p, inFile := c.Repos[canonical(repo)]
+	over, inDB := c.over[canonical(repo)]
+	if !inFile && !inDB {
+		return c, nil
+	}
+	out := c
+	out.Review.MustFix = append([]string(nil), c.Review.MustFix...)
+	if inFile {
+		if err := c.md.PrimitiveDecode(p, &out); err != nil {
+			return c, fmt.Errorf("config repos.%q: %v", repo, err)
+		}
+		var m map[string]any
+		if err := c.md.PrimitiveDecode(p, &m); err != nil {
+			return c, fmt.Errorf("config repos.%q: %v", repo, err)
+		}
+		out.dropModels(func(k string) bool { return defined(m, strings.Split(k, ".")) })
+	}
+	if err := out.apply(over); err != nil {
+		return c, fmt.Errorf("settings for %s: %v", repo, err)
+	}
+	return out, out.validate()
+}
+
+func (c Config) validate() error {
+	var errs []error
+	if c.MaxRunning < 1 {
+		errs = append(errs, fmt.Errorf("max_running must be at least 1"))
+	}
+	if c.Review.Rounds < 0 {
+		errs = append(errs, fmt.Errorf("review.rounds must be 0 or more"))
+	}
+	for _, l := range c.Review.MustFix {
+		if l != "blocker" && l != "major" && l != "minor" {
+			errs = append(errs, fmt.Errorf("review.must_fix: %q is not blocker, major or minor", l))
+		}
+	}
+	switch c.Merge {
+	case "ask", "auto":
+	case "checks":
+		if !c.PR {
+			errs = append(errs, fmt.Errorf(`merge = "checks" needs pr = true`))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("merge is ask, checks or auto, not %q", c.Merge))
+	}
+	if d, err := time.ParseDuration(c.Autopilot.Every); err != nil || d <= 0 {
+		errs = append(errs, fmt.Errorf("autopilot.every: %q is not a duration like 60m", c.Autopilot.Every))
+	}
+	if d, err := time.ParseDuration(c.Accept.CheckTimeout); err != nil || d <= 0 {
+		errs = append(errs, fmt.Errorf("accept.check_timeout: %q is not a duration like 10m", c.Accept.CheckTimeout))
+	}
+	if d, err := time.ParseDuration(c.IdleAfter); err != nil || d < 0 {
+		errs = append(errs, fmt.Errorf("idle_after: %q is not a duration like 10m", c.IdleAfter))
+	}
+	for _, e := range []string{c.Worker.Effort, c.Review.Effort, c.Captain.Effort} {
+		if e != "" && !slices.Contains(Efforts, e) {
+			errs = append(errs, fmt.Errorf("effort %q is not one of %v", e, Efforts))
+		}
+	}
+	for _, a := range []string{c.Worker.Agent, c.Review.Agent, c.Captain.Agent} {
+		if len(c.Agents[a].Command) == 0 {
+			errs = append(errs, fmt.Errorf("agent %q has no [agents.%s] command", a, a))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Argv is the command line that starts agent with model and effort.
+func (c Config) Argv(agent, model, effort string) ([]string, error) {
+	a, ok := c.Agents[agent]
+	if !ok || len(a.Command) == 0 {
+		return nil, fmt.Errorf("no [agents.%s] command in the config", agent)
+	}
+	vals := map[string]string{"{model}": model, "{effort}": effort}
+	var out []string
+	for _, arg := range a.Command {
+		empty := false
+		for ph, v := range vals {
+			if strings.Contains(arg, ph) {
+				empty = empty || v == ""
+				arg = strings.ReplaceAll(arg, ph, v)
+			}
+		}
+		if empty {
+			if n := len(out); n > 0 && strings.HasPrefix(out[n-1], "-") {
+				out = out[:n-1]
+			}
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out, nil
+}
+
+// Takes reports whether agent's command has a {placeholder}, like "{effort}".
+func (c Config) Takes(agent, placeholder string) bool {
+	for _, arg := range c.Agents[agent].Command {
+		if strings.Contains(arg, placeholder) {
+			return true
+		}
+	}
+	return false
+}
+
+// Expand replaces a leading ~ with home.
+func Expand(p, home string) string {
+	if p == "~" {
+		return home
+	}
+	if strings.HasPrefix(p, "~/") {
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
+// Path is the config file: $DOCKET_CONFIG, else ~/.config/docket/config.toml.
+func Path(getenv func(string) string, home string) string {
+	if p := getenv("DOCKET_CONFIG"); p != "" {
+		return p
+	}
+	dir := getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "docket", "config.toml")
+}
+
+// canonical is p with symlinks resolved when it exists, so /tmp and
+// /private/tmp name the same repo.
+func canonical(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		return real
+	}
+	return filepath.Clean(p)
+}

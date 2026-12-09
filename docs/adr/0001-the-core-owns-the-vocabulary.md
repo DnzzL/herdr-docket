@@ -7,7 +7,7 @@ adapter computes and the core owns no priority word at all. The rule that
 settles both: a vocabulary the core must **show** belongs to the core; a value
 the core must only **order** belongs to whoever understands it.
 
-**Status:** accepted
+**Status:** superseded by [0007](0007-v2-is-a-rewrite-on-hc-and-sqlite.md) (v2 drops the queue backends)
 
 ## Considered options
 

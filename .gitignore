@@ -1,1 +1,6 @@
 bin/
+
+# written by herdr-app check
+mod/*/gpui-kit.d.ts
+mod/*/herdr.d.ts
+mod/*/jsconfig.json

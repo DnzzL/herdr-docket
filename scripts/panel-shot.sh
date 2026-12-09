@@ -1,0 +1,109 @@
+#!/bin/sh
+# Render the Tasks panel (mod/docket) in a throwaway herdr-app and save a PNG.
+# Own app home, own herdr-core, own docket database: the live ~/.config/herdr-app,
+# its spaces and ~/.local/share/docket are never touched. A second window opens
+# on screen for a few seconds.
+#   scripts/panel-shot.sh [out.png] [--live]
+#   --live: panel reads a COPY of your task list (default: 3 fixture tasks)
+#   PS_STATE=on|all|nofolder|fail|proof: autopilot on / scope All / space without folder / docket failing /
+#     a ready task open, its shape and its proof with an image
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=.docket/panel.png; live=0
+for a in "$@"; do case $a in --live) live=1 ;; *) out=$a ;; esac; done
+case $out in /*) ;; *) out=$PWD/$out ;; esac
+mkdir -p "$(dirname "$out")"
+
+T=$(mktemp -d /tmp/ps.XXXXXX)
+cleanup() {
+	pid=$(lsof -t "$T/herdr-app.sock" 2>/dev/null | head -1 || true)
+	[ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+	sleep 2
+	# the isolated core: its holder carries our state dir, its launcher is the parent
+	for h in $(pgrep -f "$T/state" 2>/dev/null || true); do
+		kill "$(ps -o ppid= -p "$h" | tr -d ' ')" "$h" 2>/dev/null || true
+	done
+	rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T" 2>/dev/null || true; }
+}
+trap cleanup EXIT
+trap "exit 130" INT TERM
+
+mkdir -p "$T/mods" "$T/layouts" "$T/state" "$T/data"
+for m in docket docket-artifacts docket-graph docket-tabs; do [ -d "$root/mod/$m" ] && ln -s "$root/mod/$m" "$T/mods/$m"; done
+if [ "${PS_STATE:-}" = all ]; then # no click command: start the copy of the mod on scope All
+	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
+	sed -i '' 's/this.scope = "space"; *\/\/ "space"/this.scope = "all"; \/\/ "space"/' "$T/mods/docket/main.js"
+	grep -q 'this.scope = "all"; //' "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=all patch failed" >&2; exit 1; }
+fi
+# the layout minus the Automations tab: that mod isn't in a throwaway home
+jq 'walk(if type=="array" then map(select((type=="object" and (.id=="automations" or .content.mod=="automations"))|not)) else . end)' \
+	"$root/layouts/docket.json" > "$T/layouts/docket.json"
+# skip the welcome tour; show the docket layout
+printf '{"frame.welcomed":"finished","layout":"docket"}\n' > "$T/shared.json"
+
+# no "Updated to" toast over the panel
+printf '{"last_run":"%s","presented":[]}\n' "$(herdr-app --version | grep -o '[0-9][0-9.]*' | head -1)" > "$T/update-notes.json"
+
+# the panel and the fixtures run THIS worktree's docket, not the installed one
+mkdir "$T/bin"; (cd "$root" && go build -o "$T/bin/docket" ./cmd/docket)
+export DOCKET_BIN=$T/bin/docket PATH=$T/bin:$PATH
+
+# a git repo for the space's folder
+mkdir "$T/repo"; repo=$(cd "$T/repo" && pwd -P)
+git -C "$repo" init -q -b main
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+
+export DOCKET_DB=$T/tasks.db DOCKET_CONFIG=$T/config.toml
+if [ "$live" = 1 ]; then
+	src=${DOCKET_LIVE_DB:-$HOME/.local/share/docket/tasks.db}
+	sqlite3 "file:$src?mode=ro" ".backup '$DOCKET_DB'"
+else
+	: > "$DOCKET_CONFIG"
+	(cd "$repo" &&
+	 docket add "Fixture: a task waiting to start" --prompt "x" >/dev/null &&
+	 docket add "Fixture: another idea" --prompt "x" >/dev/null &&
+	 docket add "Fixture: a third one, dropped" --prompt "x" >/dev/null &&
+	 docket cancel "$(docket ls --json | sed -n 's/.*"id": *"\([^"]*\)".*/\1/p' | tail -1)" >/dev/null)
+fi
+
+if [ "${PS_STATE:-}" = proof ]; then # a ready task whose proof.md shows a screenshot by relative path
+	mkdir "$T/proof"
+	python3 -I - "$T/proof" <<'PY'
+import struct, sys, zlib
+w, h = 320, 160
+def png(path, f):
+    raw = b"".join(b"\0" + bytes(v for x in range(w) for v in f(x, y)) for y in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+png(sys.argv[1] + "/before.png", lambda x, y: (200, y * 255 // h, 120))
+png(sys.argv[1] + "/after.png", lambda x, y: (x * 255 // w, y * 255 // h, 160))
+PY
+	printf 'Fixture: the screen, before and after.\n\n## Before / After\n\n**Before**\n\n![Before](before.png)\n\n**After**\n\n![After](after.png)\n\n## Not proven\n- nothing\n' > "$T/proof/proof.md"
+	printf 'The new call path.\n\n```diff\n accept\n-  worktree remove\n+  dropWorktree\n+    stopProcesses\n+    clearDir\n```\n' > "$T/proof/shape.md"
+	(cd "$repo" && docket add "Fixture: ready with a screenshot" --prompt "x" >/dev/null)
+	rid=$(cd "$repo" && docket ls --json | jq -r '.[]|select(.title|test("ready with a screenshot"))|.id')
+	sqlite3 "$DOCKET_DB" "update tasks set data = json_set(data, '$.state', 'ready', '$.proof', '$T/proof/proof.md') where id = '$rid'"
+	# no click command: the copy of the mod starts with that task open
+	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
+	sed -i '' "s|this.open = null; *// id of|this.open = { id: \"$rid\", machine: \"\" }; // id of|" "$T/mods/docket/main.js"
+	grep -q "this.open = { id: \"$rid\"" "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=proof patch failed" >&2; exit 1; }
+fi
+export HERDR_APP_HOME=$T XDG_STATE_HOME=$T/state XDG_DATA_HOME=$T/data HERDR_TELEMETRY=0 HERDR_APP_NO_SOUND=1
+[ "${PS_STATE:-}" = on ] && (cd "$repo" && docket autopilot on --repo "$repo" >/dev/null)
+if [ "${PS_STATE:-}" = fail ]; then # the panel's docket exits 1 on autopilot, like a broken install
+	printf '#!/bin/sh\n[ "$1" = autopilot ] && { echo "boom: config.toml: bad value" >&2; exit 1; }\nexec %s "$@"\n' "$T/bin/docket" > "$T/bin/docket-panel"
+	chmod +x "$T/bin/docket-panel"; export DOCKET_BIN=$T/bin/docket-panel
+fi
+herdr-app >"$T/app.log" 2>&1 &
+i=0
+until herdr-app status >/dev/null 2>&1; do
+	i=$((i+1)); [ $i -gt 40 ] && { echo "panel-shot: herdr-app did not start" >&2; cat "$T/app.log" >&2; exit 1; }
+	sleep 0.5
+done
+herdr-app check "$root/mod/docket" >/dev/null
+if [ "${PS_STATE:-}" = nofolder ]; then herdr-app do space.new --name shot --folder "" >/dev/null
+else herdr-app do space.new --name shot --folder "$repo" >/dev/null; fi
+sleep 7   # first refresh of the panel
+herdr-app status | grep -q '"errors": \[\]' || { echo "panel-shot: app errors:" >&2; herdr-app status >&2; exit 1; }
+[ -n "${PS_HOLD:-}" ] && { echo "$T"; sleep "$PS_HOLD"; }
+herdr-app shot "$out"

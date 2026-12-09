@@ -1,164 +1,394 @@
 # herdr-docket
 
-**Turn an idea into one card: grill it into a spec and its tickets when the
-path is unclear, or file it as a single ticket when it is clear. A named
-coding agent works it to one pull request and a second agent verifies it. You
-merge — or, once you allow it, a merge gate written in code does.**
+**Hand coding tasks to agents in [Herdr](https://herdr.dev). They are reviewed and proven before you accept.**
 
-A task queue and an idea-to-merge pipeline for [Herdr](https://herdr.dev): your
-agents work the queue in parallel, in workspaces you can watch, join or close.
+Each task gets its own git worktree and its own agent (Claude Code, pi, Codex,
+or any CLI you configure). A second agent reviews the work. You read a proof
+in Markdown and its diff, then press Accept, which merges it. A Tasks panel in
+herdr-app shows everything, and any conversation is one click away.
 
-[![CI](https://github.com/DnzzL/herdr-docket/actions/workflows/ci.yml/badge.svg)](https://github.com/DnzzL/herdr-docket/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/DnzzL/herdr-docket)](https://github.com/DnzzL/herdr-docket/releases)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+A task's Changes list each file against the base branch, folded, with
+lockfiles marked generated. After a fix round, "Since last review" shows only
+what the worker changed since the previous ready. When a change spans several files, the
+worker also draws its shape (`.docket/shape.md`: a call, component or file
+tree, as a diff), shown folded above Changes; the reviewer checks it against
+the diff.
+
+A proof opens with "What you should now know": at most three bullets, the
+decision taken and the alternative rejected, a new domain term, a business
+rule touched. When the repo has `CONTEXT.md` or `docs/adr/`, the worker reads
+them and records new terms and decisions there, and the reviewer flags a term
+that drifts or a decision without an ADR. A decision you give in a reject is
+recorded the same way.
 
 ```text
- idea (unclear) ──► grill ──► spec + tickets ──┐
-                                               ├──► card ──► author ──► one PR ──► verifier ──► gate ──► merged
- idea (clear) ─────────────────────────────────┘   (the spec + its tickets, or its own Done when / Verify by)
-                                                                          ▲           │ FAIL       │
-                                                                          └───────────┘            └──► held: your Blocked column
+todo ──start──▶ queued ──free slot──▶ running ──ready──▶ review ──pass──▶ ready ──accept──▶ done
+ (idea)                                  ▲                 │ fail                  │ reject
+                                         └─────────────────┴───────────────────────┘
+running/review ──agent ended (tick)──▶ failed ──start──▶ queued        any ──cancel──▶ cancelled
 ```
 
-## Who it's for
-
-- You use **Herdr** and run more than one coding agent.
-- You spend your time **babysitting** them: re-prompting, checking whether they
-  finished, reviewing PRs nobody verified.
-- You want autonomy you can **turn up one project at a time**, not a switch
-  that hands over your repo.
-
-## Quick start
-
-Requires Herdr ≥ 0.8 (Linux or macOS), an agent CLI Herdr can start — Claude
-Code by default; pi, Codex, Gemini, opencode and [others](docs/agents.md#running-a-post-on-another-agent-runtime)
-work too — and `gh` for pull requests.
-On a fresh always-on box (VPS), [`scripts/box-setup`](scripts/box-setup) walks you through all of it; `--dry-run` shows the commands first.
-
-```bash
-herdr plugin install DnzzL/herdr-docket
-herdr-docket init ~/Projects/myapp         # the repo's Backlog.md is the queue; agents in ~/fleet
-$EDITOR ~/fleet/agents/example/AGENT.md     # set workdir: ~/Projects/myapp
-herdr-docket task create "Search ignores accents" -a example \
-  -d "Users who type « creme » find none of the « crème » products.
-Done when: a query matches with or without accents.
-Verify by: a search test for « creme » that is red on main, green after."
-```
-
-`init` runs `backlog init` in the repo when it has no `backlog/`, which also
-writes Backlog.md's agent guidelines into the repo's `AGENTS.md`. The agent's
-`workdir` is not optional: a run works in that checkout, so it must be the repo
-whose queue the task is in.
-
-Within 15 seconds Herdr opens a workspace on the agent's repo and starts the
-agent with its persona and the task. It reports back through the CLI, closes
-the task with a verdict, and the run lands in `herdr-docket history`.
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/go-1.26-00ADD8.svg)](https://go.dev)
 
 ## How it works
 
-1. **A grill** turns an unclear idea into a spec and its tickets, committed
-   in the repo's own tracker — each says what to do and how a stranger proves
-   it is done. The grill is a card state: an idea filed in `Triage` goes to
-   the queue's `triager`, which posts a round of questions and moves it to
-   `Question`; you answer from anywhere with `herdr-docket task answer <id>
-   "1.A 2.B"`, and once you confirm its assumptions it publishes the spec in
-   `To Do` for the author.
-2. **A card** either is the spec — its body the spec, with its tickets under
-   it — or, when the task is clear, carries its own *Done when* and
-   *Verify by* and is worked as one ticket's worth of work.
-3. **The daemon** routes the card to the agent it names and starts a run in a
-   Herdr workspace — one run per agent, agents in parallel.
-4. **The author** works whatever the card carries — the spec's tickets or one
-   ticket's worth of work — on one integration branch, subagents when its
-   runtime has them, and delivers one pull request.
-5. **A verifier** that did not write it checks every *Verify by* the card
-   carries — the spec's and each ticket's, or the clear card's own — and
-   records PASS or FAIL. A FAIL goes back to the author on the same branch,
-   twice at most.
-6. **The gate** — code, not a prompt — merges a PASS on green CI, unless the
-   task is `critical` or the diff touches your `CODEOWNERS`. Anything else
-   waits in your `Blocked` column with the one reason it stopped.
+- **One CLI, `docket`.** You, the captain, workers, reviewers and the panel all
+  use it. Each command changes a task in one SQLite transaction, then acts:
+  it creates the worktree, starts or messages an agent, merges, or notifies.
+  Nothing runs in the background.
+- **Agents through herdr-core.** Agents run in `hc` terminals that are hidden
+  until you open them. An agent reports only by calling `docket`, so docket
+  never reads a transcript and any harness works.
+- **One database per machine** (`~/.local/share/docket/tasks.db`). A task
+  lives on the machine that has its repo. `docket --on devbox …` runs a
+  command there.
 
-More: [how it works](docs/how-it-works.md).
-
-## Day to day
-
-**On the phone**, in Termux with `herdr --remote` on the box:
-`herdr-docket status` says whether the daemon is alive, `herdr-docket
-questions` answers a grill round one tap at a time, and a new idea is one tap
-on the `idea` widget. Merge what passed in GitHub mobile.
-
-**On the laptop**: the big grills, reviewing the PRs that wait on you, and
-`backlog browser` for the whole board.
-
-To set up the widget, install Termux, Termux:API and Termux:Widget (F-Droid),
-then in Termux:
+## Install
 
 ```bash
-pkg install openssh termux-api
-mkdir -p ~/.shortcuts ~/.config/herdr-docket
-curl -fsSL https://raw.githubusercontent.com/DnzzL/herdr-docket/main/scripts/termux/idea -o ~/.shortcuts/idea
-chmod +x ~/.shortcuts/idea
-echo 'BOX=me@my-box' > ~/.config/herdr-docket/idea.env   # ssh target, key auth
+go install github.com/DnzzL/herdr-docket/cmd/docket@latest   # or, from a clone: make install   (PREFIX=… to move it)
+for m in docket docket-artifacts docket-tabs; do ln -s "$PWD/mod/$m" ~/.config/herdr-app/mods/$m; done
+ln -s "$PWD/layouts/docket.json" ~/.config/herdr-app/layouts/docket.json
+herdr-app do layout.switch '{"name":"docket"}'   # Files · Changes · Tasks · Proofs · Automations on the right
 ```
 
-Add the Termux:Widget widget to the home screen and tap `idea`: pick the
-queue, type the idea, and a toast shows the new card's id.
+The `docket` layout is herdr's `main` with a right-hand panel and five tabs:
+Files, Changes, Tasks, Proofs and Automations. Proofs lists every task's
+proof, newest first. Automations is the `automations` mod from
+herdr-automations, for prompts on a cron; its tab stays empty without it. Instead of the layout, you can open `docket` and `docket-artifacts`
+from the command palette.
 
-## How much autonomy
+Each machine that runs tasks needs `docket` on its PATH, `hc` and `git`.
 
-Start with one card you file by hand, then let go one project at a time:
+**Claude Code** asks whether to trust each new folder. Trust the worktrees
+folder (`~/.herdr/worktrees`) once, and workers start without stopping on that
+question.
 
-| Step | `fleet.yaml` | You do |
-| --- | --- | --- |
-| 1. Agents work, you review | a queue, an agent | grill the spec, read and merge every PR |
-| 2. A verifier reviews first | `verifier: reviewer` | merge what passed |
-| 3. The gate merges | `merge: auto` + a `CODEOWNERS` | answer the `Blocked` column |
+## Use it
 
-The fleet only ever picks up the status you name, so your triage and wontfix
-columns stay yours. Every lever: [how it works](docs/how-it-works.md#the-levers).
+```bash
+docket add "Cache the portal lists" --prompt "5 min TTL, with a test" --start auto
+docket add "Use it in the portal" --start auto --after FP-12,FP-13   # starts once both are done
+docket add "Portal API" --base feat/portal   # branch from, rebase on and accept into feat/portal (must exist)
+docket ls                       # this repo's tasks, under a "repo DIR" line (--all: every repo)
+                                # outside git, with no tasks there: "no repo here: use --repo DIR or --all"
+                                # "[needs you: accept|closed|newer|failed|idle|reply]" ends a line that waits on you
+docket show FP-12               # state, status, findings, proof
+docket accept FP-12             # merge into the base branch, remove the worktree
+docket reject FP-12 "also handle the empty list"
+docket start FP-13 --next       # a todo or failed task, ahead of the queue
+docket send FP-12 "use the v2 endpoint"   # type into its worker's terminal (--reviewer: its reviewer's); refused on ready/done: use reject
+docket cancel FP-14             # stops its agents, removes its worktree (kept if it has uncommitted changes)
+```
 
-## Features
+A task added with `--after` is not started (`auto` and `next` included) until
+every task it lists is accepted. `ls` and `show` say `waiting on FP-12`. If a
+dependency is cancelled or sent back, the task keeps waiting, and `cancel` and
+`reject` name the tasks left waiting. To leave a wait on a cancelled task,
+cancel the waiting one and add it again without `--after`. A cancelled task
+can't be a new dependency. Dependencies are tasks of the same repo.
 
-- **Your queue, where it already lives** — a [Backlog.md](https://backlog.md)
-  project in git or a GitHub Projects board, and several at once
-  ([where the queue lives](docs/queues.md)).
-- **Agents are markdown** — one `AGENT.md` each: run parameters plus a persona
-  ([writing an agent](docs/agents.md), [worked examples](docs/examples.md)).
-- **A brake** — `herdr-docket pause` stops new runs fleet-wide; the **runs**
-  pane shows what is in flight and stops a run with one key.
-- **No service, no store** — markdown in git and one JSONL history file.
+`--base BRANCH` makes a task start from a local branch other than the one
+checked out, and `accept` (and its rebase) merge into it. Use it with `--after`
+to stack tasks on a shared feature branch; merging that branch is up to you.
+With `pr = true`, docket pushes the base to origin if it isn't there yet. Without
+`pr`, accept can't move a base that is checked out in another worktree: it
+says so, and you switch that worktree away first.
+The captain proposes both up front when 2+ tasks touch the same code or an
+order is imposed, and asks you before it stacks.
 
-## What it isn't
+Or ask the captain. A herdr **space** owns its captain and its autopilot
+([ADR 0009](docs/adr/0009-a-space-owns-its-captain-and-autopilot.md)); tasks
+belong to the repo, so two spaces on one repo share them. The panel's head shows
+the space's project (the repo of its first terminal, the place herdr names the
+space after, so the sidebar and docket agree), a **Captain** button (Focus when
+one runs, Start otherwise, Retry with the reason on screen when it cannot start)
+and an **Autopilot** switch with one line saying what it does; "edit" opens the
+interval and the direction. A space with no captain adopts the live captain of
+its repo that no other space holds, autopilot setting included (the repo-level
+one goes off, so nothing wakes twice). `docket captain --repo DIR --space ID`
+starts or finds it and prints its terminal; `docket autopilot --space ID`
+addresses its autopilot; `docket captains [--json]` lists every captain by repo
+and space. Without `--space` you get the repo-level one, as before. The captain turns what you ask
+for into tasks and never writes code itself.
 
-- **Not a scheduler.** Recurring work belongs to
-  [herdr-automations](https://github.com/DnzzL/herdr-automations): automations
-  decide *when*, the fleet decides *what* and *who*.
-- **Not a workflow engine.** A card is one unit of work, spec or not; its only
-  fixed sequence is author → verifier → gate. The ticket graph is the author's
-  plan, not the queue's: a ticket triggers nothing.
-- **Not an environment.** An agent needs a repo it can run, test data and a
-  way to check a fix the way a user would; that lives in your repo, and the
-  `AGENT.md` points at it.
-- **Not an autonomous company.** [paperclip.ing](https://paperclip.ing) runs
-  one; this is the smallest version of the idea that still works — small in
-  what you run, not in code: named agents, a shared queue, no org chart,
-  autonomy as a dial.
+The project is where you are; the space's folder is only a default. `docket
+captain` and `docket autopilot` take `--hint DIR` (the cwd of each terminal of
+the space) and `--focus DIR` (the focused tab's), which the panel passes. Each
+cwd maps to its repo root (a worktree → its main repo), `~` dropped; a folder
+outside git counts as a root itself. In order: the focused tab's root; else the
+space's terminals, one root wins and several are refused, listed ("focus the tab
+of the one you want"); else the space folder if it is not `~`; else "cd into the
+project in a tab of this space, then retry". Nothing starts and no state is
+written on an error. A captain never runs in `~`. A wake uses the repo its pilot
+is keyed to.
 
-## Docs
+What workers and reviewers call (docket sets `DOCKET_TASK` and `DOCKET_ROLE`
+for them):
 
-[How it works](docs/how-it-works.md) ·
-[working with a factory](docs/working-with-a-factory.md) ·
-[writing an agent](docs/agents.md) ·
-[worked examples](docs/examples.md) ·
-[where the queue lives](docs/queues.md) ·
-[commands](docs/commands.md)
+```bash
+docket status "writing the tests"            # worker: shown in the panel
+docket ready --proof .docket/proof.md        # worker: done; prints "FP-12 registered: review, round 1"
+docket finding major "cache never expires"   # reviewer: blocker | major | minor
+docket resolve F1 fixed "cache.go:12 sets a TTL"  # reviewer: an earlier round's finding
+docket verdict fail                          # reviewer: ends the review
+```
 
-## Contributing
+Each finding has an id (`F1`) and a state: open, fixed or wontfix. A later
+round's reviewer is given the open findings and must mark each with `resolve`
+and its evidence before `verdict` is accepted. `docket show` lists the open
+findings; `--all` lists every one. A failing review sends the task back to its
+worker only when that round found an open `must_fix` finding and a fix round is
+left. docket then types the round's findings into the worker's terminal itself
+(the same way `reject` sends your feedback), starting a new worker in the same
+worktree if the old one ended. That is the only path: the task is `running`
+again, with no human step. Otherwise the task goes to you with its findings.
 
-Issues and pull requests are welcome — a new queue adapter especially.
-Build, test and house style: [CONTRIBUTING.md](CONTRIBUTING.md).
+A task's `status` always describes its current state: each move rewrites it
+(`in review, round 1`, `fixing review round 1`, `sent back: …`), and only the
+worker's `docket status` replaces it while the task runs. Exit codes: `2` means the command doesn't apply to the task's
+state, `64` means bad usage.
+
+## Events
+
+Every state change is one line in the repo's event stream, which the captain
+can tail with a Monitor:
+
+```bash
+docket events [--repo DIR]             # every transition so far
+docket events [--repo DIR] --follow    # only the ones to come, until stopped
+docket events --follow --only ready,failed,idle,done,pr-merged,pr-closed,pr-newer   # just those targets (a Monitor stays quiet on running/review)
+# 2026-11-30T10:02:11Z FP-3 review→running r1 2 must-fix findings sent to the worker
+```
+
+A line is: time, task, `from→to`, review round, reason. `to` is a state, or
+`idle` when a running task's worker has stopped, `pr-merged`, `pr-newer` or
+`pr-closed` when its pull request was settled elsewhere (see below).
+
+## Keep it moving: `tick`
+
+`docket tick` runs every minute in docket's own terminal, `docket`. docket
+starts it the first time it starts an agent, and herdr-core keeps it running.
+Agents are its children: herdr-app only gives a pane (Open conversation, the
+Captain tab) to a terminal that has a parent. Each run, `tick`:
+
+- fails tasks whose agent has ended, and starts queued tasks in free slots;
+- flags a running task whose worker has been idle (`hc` says idle or done) for
+  `idle_after`: `ls` and `show` say "needs you: idle", an event and a
+  notification go out, and the captain's autopilot is woken. The worker
+  speaking or working again clears it;
+- a worker stuck on a decision sets its status to "needs you: <question and
+  options>": `ls` and `show` say "needs you: reply" until its next status;
+- flags a running or ready task whose pull request (read with `gh`) was merged
+  or closed by someone else: "needs you: accept" or "needs you: closed", and
+  an event `pr-merged` or `pr-closed`; a merged one whose branch holds more
+  says `newer` and `accept` refuses, deleting nothing. It never accepts or cancels; a repo
+  `gh` can't read is skipped;
+- merges ready tasks whose pull request checks passed, when `merge = "checks"`,
+  and sends back those whose checks failed;
+- wakes the captain of each repo whose autopilot is on.
+
+When herdr-core can't be asked, `tick` reports an error and changes nothing.
+
+## Accept
+
+Accepting brings the base branch to the task's work and removes its worktree.
+If the base moved on, docket replays the work on it first (a rebase); if that
+conflicts, the task goes back to its worker to rebase and resolve. A base that
+isn't checked out moves without touching your checkout. Uncommitted changes in
+your checkout are never touched: when the merge would overwrite some, accept
+names them and stops. If review is on and the base moved since the reviewer's
+last round, accept says so.
+
+To re-check the merged result, give the repo a command: `docket settings set
+accept.check "go test ./..." --repo DIR` (none by default). It runs on a clean
+checkout of the rebased, committed tip, before the merge: uncommitted and
+untracked files in the worktree are not there (so neither are `node_modules`
+or `.env`: have the command install what it needs). A non-zero exit, or more
+than `accept.check_timeout` (default `10m`), blocks the accept, prints the
+end of the output and sends it to the worker like a rejection. The timeout
+kills the command's whole process group. If the base (another accept) or the
+branch moved while the check ran, accept replays the rebase and the check once
+more, then stops with a message to accept again.
+
+## Merge: ask, checks or auto
+
+`merge` in the config decides what happens when a task is ready:
+
+- `ask` (the default): you accept it.
+- `auto`: docket accepts it at once. If the merge fails, the task stays ready
+  and you are notified.
+- `checks`: needs `pr = true`. docket accepts the task once its pull request
+  checks pass, and sends it back to its worker when they fail.
+
+With `pr = true`, docket pushes the task's branch and opens its pull request
+the first time the task is ready, and pushes again each time after that. The
+worker writes the pull request's text in `.docket/pr.md`: a Conventional
+Commit title, then a body that follows the `pr` skill. Accepting the task
+squash-merges the pull request on GitHub. Branches are named like
+`fp-12-cache-portal-lists`, and nothing in a branch or pull request mentions
+docket.
+
+## Autopilot
+
+```bash
+docket autopilot on --every 60m --direction "Ship the login fixes, then stop"
+docket autopilot                 # on/off, direction, last wake, the captain's note
+docket autopilot off
+```
+
+The panel has the same switch and direction under "This space". While
+autopilot is on, docket wakes the repo's captain when its schedule comes due
+and whenever a task becomes ready, done or failed. A captain that is busy gets
+the wake once it is idle, and one that has ended is started again. Each wake
+gives the captain:
+
+- the direction;
+- the state of the queue and what waits on you;
+- its own last note (`docket autopilot note "…"`);
+- the rules, from `[autopilot] rules` in the config.
+
+By default, the captain decides on its own and never asks you during a wake.
+On each wake it:
+
+1. unblocks workers;
+2. reviews ready work and sends defective work back;
+3. starts queued tasks;
+4. adds at most 2 tasks worth doing, and none while 3 wait on you;
+5. notes its progress.
+
+For anything that needs your authority (money, deploys, pushes to main,
+messages to others, deleting data, secrets), it does not act. It runs
+`docket notify "…"` and carries on with other work.
+
+When the direction names a stopping goal, the captain turns autopilot off once
+the goal is met. Ideas on a schedule work the same way: a direction like
+"propose 3 ideas as tasks" adds tasks that wait for you to start them.
+
+## Settings
+
+The panel's ⚙ button opens the settings for every repo. "Only <repo>" switches
+to the repo of the space you're in: each setting there says whether it comes
+from Everywhere or is set for this repo, with Reset. `docket settings` does the
+same from a shell:
+
+```bash
+docket settings                              # what applies here, and where each value comes from
+docket settings set review.rounds 2          # this repo (--repo DIR), or --everywhere
+docket settings unset review.rounds
+```
+
+Values set this way are kept in docket's database and override the config
+file. From weakest to strongest: default, file, everywhere, the file's
+`[repos."…"]` table, then this repo. A value is checked like the file before it
+is kept. Agent commands (`[agents.*]`) and `notify` stay in the file only.
+
+## Config: `~/.config/docket/config.toml`
+
+All keys are optional. These are the defaults:
+
+```toml
+max_running = 4                    # tasks at once, per repo
+worktrees = "~/.herdr/worktrees"
+idle_after = "10m"                 # an idle worker on a running task needs you after this
+pr = false                         # a GitHub pull request per task
+merge = "ask"                      # ask | checks (needs pr) | auto
+
+[worker]                           # the right model for the job keeps costs down
+agent = "claude"
+model = "sonnet"                   # empty: the agent's own default. Setting an agent
+                                   # without a model also means the agent's own default
+effort = "medium"                  # low | medium | high | xhigh | max, for agents with {effort}
+
+[task]                             # added to every worker's brief
+setup = ""                         # e.g. "devenv shell if present, else install packages; copy .env from the main folder"
+finish = ""                        # e.g. "run just check"
+
+[accept]
+check = ""                         # e.g. "go test ./...": run on the rebased tip before accept merges
+check_timeout = "10m"
+
+[review]
+on = true
+rounds = 5                         # review and fix until no must_fix finding is open, at most this many fix rounds;
+                                   # past it the task waits on you and is never merged on its own
+must_fix = ["blocker", "major"]
+agent = "claude"
+model = "opus"
+effort = "high"
+rules = ""                         # what every reviewer checks too, e.g. "UI changes have before/after screenshots"
+
+[captain]
+agent = "claude"
+model = "sonnet"
+effort = "low"
+
+[autopilot]
+every = "60m"
+# rules = """…"""                  # what the captain keeps to on every wake
+
+# Any harness: its interactive command, the brief appended last. An empty
+# {model} or {effort} drops its argument and the flag before it. `models` are
+# the panel's choices.
+[agents.claude]
+command = ["claude", "--model", "{model}", "--effort", "{effort}"]
+models = ["opus", "sonnet", "haiku", "fable"]
+[agents.pi]
+command = ["pi", "--model", "{model}", "--thinking", "{effort}"]
+[agents.codex]
+command = ["codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"]
+[agents.vibe]                      # Mistral Vibe: its model is its own config's active_model
+command = ["vibe", "--trust", "--agent", "auto-approve"]
+
+[notify]                           # $DOCKET_TITLE and $DOCKET_MSG are set
+command = '''osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")' '''
+# phone: command = 'curl -s -d "$DOCKET_TITLE: $DOCKET_MSG" ntfy.sh/<your-topic>'
+
+[repos."~/Projects/portal"]        # overrides for one repo
+max_running = 2
+review.rounds = 2
+```
+
+`DOCKET_DB` and `DOCKET_CONFIG` point at another database or config.
+
+## Check the panel without touching your window
+
+`scripts/panel-shot.sh [out.png] [--live]` renders `mod/docket` in a throwaway
+herdr-app and saves a screenshot. It sets `HERDR_APP_HOME`, `XDG_STATE_HOME`,
+`XDG_DATA_HOME` and `DOCKET_DB` to a temp folder, so the app, its herdr-core,
+its spaces and its task database are separate from yours. It opens a second
+window for about ten seconds and removes everything after. The panel runs
+this worktree's `docket` (built into the temp folder and passed as
+`DOCKET_BIN`, which `mod/docket` honours), not the installed one. Default data:
+fixture tasks; `--live` reads a copy of your task list. Workers get a brief
+rule to use it for any panel change.
+
+`HERDR_APP_HOME` alone is not enough: the app then shares your herdr-core, so
+you see your spaces and a `tab.new` lands in your window. `XDG_STATE_HOME`
+moves the core's state too.
+
+## Known gaps
+
+- With `pr = true` the merge happens on GitHub: `accept.check` doesn't run.
+  Rely on the pull request's own checks.
+- Clicks in the panels are not covered by tests. Their rendering was checked
+  by hand, and every button calls a `docket` command that is tested. The
+  layout's Automations tab was not opened.
+- Neither a real AI reviewer, a real GitHub pull request nor a real autopilot
+  wake has run yet. Each was checked against a fake `hc` and `gh`.
+- `scripts/panel-shot.sh` fixtures are `todo` and `cancelled` tasks only: no
+  running or review row is rendered by it (`PS_STATE=proof` adds a ready task, open, with an image in its proof). The panel is shown in the
+  `docket` layout without the Automations tab. macOS only (tested).
+- A proof's images (`![](file)` next to `proof.md`) show in the panel, a remote task's included (read over `exec --on` as base64); a `![Before…]` picture followed by an `![After…]` one (alt text, or `avant`/`après`) sit side by side, captioned. PNGs are sized from their header, other formats fill the width. They are staged: copied to `~/.config/herdr-app/data/docket-proofs/[<machine>/]<id>/` (never cleaned).
+- A cancelled task with unmerged commits keeps its branch, and a failed task
+  keeps its worktree until it is cancelled. Resetting the database restarts
+  task ids: a new task with an old one's id and title reuses that kept
+  branch and worktree.
+- The settings screen on Everywhere doesn't say which repos set their own.
+- Only `claude` has run end to end. `pi` started and received its brief, but
+  its only provider was out of quota.
 
 ## License
 
-MIT.
+MIT

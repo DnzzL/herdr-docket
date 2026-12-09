@@ -1,0 +1,4 @@
+{
+  "place": "none",
+  "palette": [{ "title": "Docket tasks", "command": "mod.open", "args": { "name": "docket" }, "words": "tasks queue agents" }]
+}

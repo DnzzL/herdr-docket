@@ -29,7 +29,7 @@ same reason: an honest zero beats a guessed one.
 counts a ledger it can trust: append-only, tolerant of a torn write, and read as
 the latest record per run.
 
-**Status:** superseded by [0013](0013-the-factory-is-an-author-a-verifier-and-a-gate-in-code.md) — `agent pause` is the brake now
+**Status:** superseded by [0007](0007-v2-is-a-rewrite-on-hc-and-sqlite.md) (v2 drops the queue backends)
 
 ## Considered options
 
