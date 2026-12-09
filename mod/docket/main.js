@@ -2,7 +2,7 @@
 // task's machine; this mod keeps no task state of its own.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
-import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, writeTextFile, appHome, checking, window, props, settings, home, hc } from "herdr";
+import { exec, run, theme, machines, spaces, focused, terminals, agents, panes, readTextFile, writeTextFile, appHome, checking, window, props, settings, home, hc, shared, setShared } from "herdr";
 
 // The app and non-interactive ssh run with a bare PATH: look for docket where it is installed.
 const docket = (args, opts) => exec("/bin/sh", ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; exec "${DOCKET_BIN:-docket}" "$@"', "docket", ...args], opts);
@@ -46,7 +46,7 @@ export default class Docket extends View {
     this.shape = {};        // proof path → the change's shape (.docket/shape.md), or null
     this.imgSize = {};      // "task/file" → [width, height] of a staged PNG
     this.proofW = 0;        // width of the proof column, to size its pictures
-    this.shapeOpen = false;
+    this.shapeOpen = true;
     this.allFindings = false;
     this.diff = {};         // diff key → { files: [{ path, add, del }], lines: { path → lines }, all: { path → true } }
     this.since = "all";     // the diff shown: "all" since the base, or "last" since the last review
@@ -154,7 +154,7 @@ export default class Docket extends View {
   }
 
   // The head of the panel, for the focused space: its project, its captain
-  // (Focus, Start or Retry) and its autopilot (a switch, one line, and the
+  // (Focus, Start or Retry, plus Fresh when it runs) and its autopilot (a switch, one line, and the
   // interval and direction behind "edit").
   projectBar(t) {
     const sp = this.space();
@@ -176,6 +176,7 @@ export default class Docket extends View {
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w_0().truncate().text_size(13).font_semibold().child(dir.split("/").pop()))
         .child(this.button("dk-captain", label, false, (_e, cx) => this.openCaptain(cx), t))
+        .when(live && !this.captainWhy, (el) => el.child(this.button("dk-captain-fresh", "Fresh", false, (_e, cx) => this.openCaptain(cx, true), t)))
         .when(Boolean(p), (el) => el.child(h_flex().id("dk-pilot").gap(6).items_center().cursor_pointer()
           .on_click((_e, cx) => this.act(cx, here, pilotArgs(p.on ? "off" : "on")))
           .child(div().text_size(11.5).text_color(p.on ? t.ansi2 : t.dim).child("Autopilot"))
@@ -196,14 +197,15 @@ export default class Docket extends View {
 
   // The space's own captain, in a tab here: focused if it already runs (the
   // one its repo had is adopted), else docket starts it. A failure stays on
-  // screen, with Retry.
-  openCaptain(cx) {
+  // screen, with Retry. fresh: a new captain replaces the live one (its chat
+  // is gone, its brief and autopilot stay), when its context grew too long.
+  openCaptain(cx, fresh = false) {
     const sp = this.space();
     const dir = this.projectDir();
     if (!sp || !this.hasProject(sp, dir)) return;
     const machine = sp.machine ?? "";
     cx.spawn(async (cx) => {
-      const r = await docket(["captain", "--repo", dir, "--space", sp.id], { on: machine || null, timeout: 60000 })
+      const r = await docket(["captain", "--repo", dir, "--space", sp.id, ...(fresh ? ["--fresh"] : [])], { on: machine || null, timeout: 60000 })
         .catch((e) => ({ code: 1, stderr: String(e) }));
       if (r.code !== 0) { this.captainWhy = short((r.stderr || r.stdout).trim().replace(/^docket: /, "")); cx.notify(); return; }
       this.captainWhy = "";
@@ -408,11 +410,11 @@ export default class Docket extends View {
       .child(section("Workers",
         setting(["worker.agent", "worker.model", "worker.effort"], "Worker", "Who does each task. A cheaper model fits most tasks.", role("worker")),
         setting("max_running", "Tasks at once", "Per repo. More wait their turn and start by themselves.", stepper("max_running", 1), true),
-        setting("task.setup", "When a task starts", "Steps its worker does before the work.", textarea("task.setup", 64)),
-        setting("task.finish", "When a task finishes", "Steps its worker does before it says the task is ready.", textarea("task.finish", 64))))
+        setting("task.setup", "Before the work", "Steps its worker does before the work.", textarea("task.setup", 64)),
+        setting("task.finish", "Before it says ready", "Steps its worker runs before review, e.g. the checks.", textarea("task.finish", 64))))
       .child(section("Review",
         setting("review.on", "Review", "A second agent reviews each task before it reaches you.", chips("review.on", [["true", "On"], ["false", "Off"]]), true),
-        setting("review.rounds", "Fix rounds", "How many times a review may send work back.", stepper("review.rounds", 0), true),
+        setting("review.rounds", "Fix rounds", "Cap on review → fix loops; past it the task waits on you.", stepper("review.rounds", 0), true),
         setting("review.must_fix", "Must fix", "Findings at these levels go back to the worker.", (() => {
           const set = value("review.must_fix").split(",").filter(Boolean);
           return h_flex().gap(4).children(["blocker", "major", "minor"].map((l) =>
@@ -505,6 +507,13 @@ export default class Docket extends View {
   render(cx) {
     const t = theme();
     const overlay = props()?.overlay;
+    const want = shared("docket.open"); // the Graph panel asks for a task's detail
+    if (want) {
+      setShared("docket.open", null);
+      this.open = want; this.message = "";
+      const task = this.openTask();
+      if (task) this.loadProof(task, cx);
+    }
     const root = v_flex().id("docket").size_full().bg(t.surface).text_color(t.foreground).text_size(13)
       .when(Boolean(overlay), (el) => el.w(420).h(620)); // an overlay sizes to its content: give the list room
     const open = this.openTask();
@@ -846,11 +855,7 @@ export default class Docket extends View {
       .when(summary.length > 0, (el) => el.child(v_flex().id("dk-summary").pt(10).gap(2).text_size(12)
         .children(summary.map(([x, c]) => div().text_color(c).child(x)))));
 
-    if (task.proof) {
-      body.child(section("Proof"))
-        .child(div().p(10).rounded(8).bg(t.background)
-          .child(this.proofView(task, this.proof[this.proofKey(task)] ?? "Loading…", t)));
-    }
+    // the shape first, open: the change at a glance, before its proof
     const shape = this.shape[this.proofKey(task)];
     if (shape) {
       body.child(h_flex().id("dk-shape").pt(14).pb(4).gap(6).cursor_pointer().text_size(11.5).text_color(t.dim)
@@ -858,6 +863,11 @@ export default class Docket extends View {
         .child(div().w(10).child(this.shapeOpen ? "⌄" : "›")).child("Shape"));
       if (this.shapeOpen) body.child(div().p(10).rounded(8).bg(t.background)
         .child(this.markdownWithDiffs(`dk-shape-${task.id}`, shape, t)));
+    }
+    if (task.proof) {
+      body.child(section("Proof"))
+        .child(div().p(10).rounded(8).bg(t.background)
+          .child(this.proofView(task, this.proof[this.proofKey(task)] ?? "Loading…", t)));
     }
     if (task.branch && task.base) body.child(section("Changes")).child(this.changes(task, t, cx));
 

@@ -11,7 +11,7 @@ A task's Changes list each file against the base branch, folded, with
 lockfiles marked generated. After a fix round, "Since last review" shows only
 what the worker changed since the previous ready. When a change spans several files, the
 worker also draws its shape (`.docket/shape.md`: a call, component or file
-tree, as a diff), shown folded above Changes; the reviewer checks it against
+tree, as a diff), shown open above the proof; the reviewer checks it against
 the diff.
 
 A proof opens with "What you should now know": at most three bullets, the
@@ -48,15 +48,17 @@ running/review ──agent ended (tick)──▶ failed ──start──▶ que
 
 ```bash
 go install github.com/DnzzL/herdr-docket/cmd/docket@latest   # or, from a clone: make install   (PREFIX=… to move it)
-for m in docket docket-artifacts docket-tabs; do ln -s "$PWD/mod/$m" ~/.config/herdr-app/mods/$m; done
+for m in docket docket-artifacts docket-graph docket-tabs; do ln -s "$PWD/mod/$m" ~/.config/herdr-app/mods/$m; done
 ln -s "$PWD/layouts/docket.json" ~/.config/herdr-app/layouts/docket.json
-herdr-app do layout.switch '{"name":"docket"}'   # Files · Changes · Tasks · Proofs · Automations on the right
+herdr-app do layout.switch '{"name":"docket"}'   # Files · Changes · Tasks · Proofs · Graph · Automations on the right
 ```
 
 The `docket` layout is herdr's `main` with a right-hand panel and five tabs:
-Files, Changes, Tasks, Proofs and Automations. Proofs lists every task's
-proof, newest first. Automations is the `automations` mod from
-herdr-automations, for prompts on a cron; its tab stays empty without it. Instead of the layout, you can open `docket` and `docket-artifacts`
+Files, Changes, Tasks, Proofs, Graph and Automations. Proofs lists every task's
+proof, newest first. Graph draws the `--after` links as one left-to-right chain
+per repo, coloured by state; it shows chains with an unfinished task (a toggle
+shows all), and a click opens the task's conversation. Automations is the `automations` mod from
+herdr-automations, for prompts on a cron; its tab stays empty without it. Instead of the layout, you can open `docket`, `docket-artifacts` and `docket-graph`
 from the command palette.
 
 Each machine that runs tasks needs `docket` on its PATH, `hc` and `git`.
@@ -103,7 +105,9 @@ Or ask the captain. A herdr **space** owns its captain and its autopilot
 belong to the repo, so two spaces on one repo share them. The panel's head shows
 the space's project (the repo of its first terminal, the place herdr names the
 space after, so the sidebar and docket agree), a **Captain** button (Focus when
-one runs, Start otherwise, Retry with the reason on screen when it cannot start)
+one runs, Start otherwise, Retry with the reason on screen when it cannot start),
+a **Fresh** button when one runs (a new captain replaces it: same brief and
+autopilot, an empty chat; `docket captain --fresh`)
 and an **Autopilot** switch with one line saying what it does; "edit" opens the
 interval and the direction. A space with no captain adopts the live captain of
 its repo that no other space holds, autopilot setting included (the repo-level

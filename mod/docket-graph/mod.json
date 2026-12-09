@@ -1,0 +1,1 @@
+{ "place": "none", "palette": [{ "title": "Docket graph", "command": "mod.open", "args": { "name": "docket-graph" }, "words": "graph dependencies after chain" }] }
