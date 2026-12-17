@@ -174,7 +174,9 @@ docket events --follow --only ready,failed,idle,done,pr-merged,pr-closed,pr-newe
 
 A line is: time, task, `from→to`, review round, reason. `to` is a state, or
 `idle` when a running task's worker has stopped, `pr-merged`, `pr-newer` or
-`pr-closed` when its pull request was settled elsewhere (see below).
+`pr-closed` when its pull request was settled elsewhere (see below), or
+`automation` when an [automations] command failed (no task: the reason names
+the automation and the error).
 
 ## Keep it moving: `tick`
 
