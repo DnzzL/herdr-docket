@@ -1,6 +1,7 @@
 package act
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -110,6 +111,15 @@ func TestEveryEntryPointForcesLCAllC(t *testing.T) {
 				t.Fatalf("lsofIn pids %v, want [4242]", pids)
 			}
 			return readLC()
+		}},
+		{"Spawn (catalog fetch, exported)", func(t *testing.T) string {
+			cmd := Spawn(ctx, "", "sh", "-c", `printf %s "$LC_ALL"`)
+			var out bytes.Buffer
+			cmd.Stdout = &out
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			return out.String()
 		}},
 	}
 	for _, e := range entries {

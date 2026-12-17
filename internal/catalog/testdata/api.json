@@ -1,0 +1,94 @@
+{
+  "mistral": {
+    "id": "mistral",
+    "name": "Mistral",
+    "env": ["MISTRAL_API_KEY"],
+    "doc": "https://docs.mistral.ai/getting-started/models/",
+    "models": {
+      "devstral-2512": {
+        "id": "devstral-2512",
+        "name": "Devstral 2512",
+        "description": "Coding model",
+        "reasoning": true,
+        "reasoning_options": [{"type": "effort", "values": ["none", "low", "high", "max"]}],
+        "tool_call": true,
+        "limit": {"context": 262144, "output": 131072},
+        "cost": {"input": 0.3, "output": 1.2, "cache_read": 0.03}
+      },
+      "magistral-medium-latest": {
+        "id": "magistral-medium-latest",
+        "name": "Magistral Medium (latest)",
+        "reasoning": true,
+        "reasoning_options": [{"type": "budget_tokens", "min": 0, "max": 32768}],
+        "tool_call": true,
+        "limit": {"context": 128000, "output": 40000},
+        "cost": {"input": 2, "output": 5}
+      },
+      "mistral-large-latest": {
+        "id": "mistral-large-latest",
+        "name": "Mistral Large (latest)",
+        "description": "Flagship",
+        "reasoning": false,
+        "tool_call": true,
+        "limit": {"context": 262144, "output": 262144},
+        "cost": {"input": 2, "output": 8, "cache_read": 0.2}
+      },
+      "ministral-3b-2512": {
+        "id": "ministral-3b-2512",
+        "name": "Ministral 3B 2512",
+        "tool_call": true,
+        "limit": {"context": 128000, "output": 128000},
+        "cost": {"input": 0.04, "output": 0.04}
+      },
+      "mistral-embed": {
+        "id": "mistral-embed",
+        "name": "Mistral Embed",
+        "tool_call": false,
+        "limit": {"context": 8192, "output": 512}
+      }
+    }
+  },
+  "anthropic": {
+    "id": "anthropic",
+    "name": "Anthropic",
+    "doc": "https://docs.anthropic.com",
+    "models": {
+      "claude-haiku-4-5": {
+        "id": "claude-haiku-4-5",
+        "name": "Claude Haiku 4.5",
+        "reasoning": true,
+        "reasoning_options": [{"type": "effort", "values": ["low", "high"]}],
+        "tool_call": true,
+        "limit": {"context": 200000, "output": 64000},
+        "cost": {"input": 1, "output": 5}
+      },
+      "claude-opus-4-5": {
+        "id": "claude-opus-4-5",
+        "name": "Claude Opus 4.5",
+        "reasoning": true,
+        "reasoning_options": [{"type": "effort", "values": ["medium", "high", "xhigh"]}],
+        "tool_call": true,
+        "limit": {"context": 200000, "output": 64000},
+        "cost": {"input": 5, "output": 25}
+      },
+      "claude-opus-5-5": {
+        "id": "claude-opus-5-5",
+        "name": "Claude Opus 5.5",
+        "reasoning": true,
+        "reasoning_options": [{"type": "effort", "values": ["low", "medium", "high", "xhigh", "max"]}],
+        "tool_call": true,
+        "limit": {"context": 200000, "output": 80000},
+        "cost": {"input": 6, "output": 20}
+      },
+      "claude-sonnet-4-6": {
+        "id": "claude-sonnet-4-6",
+        "name": "Claude Sonnet 4.6",
+        "reasoning": true,
+        "reasoning_options": [{"type": "toggle"}],
+        "tool_call": true,
+        "limit": {"context": 1000000, "output": 64000},
+        "cost": {"input": 3, "output": 15}
+      }
+    }
+  }
+}

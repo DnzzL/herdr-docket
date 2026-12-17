@@ -44,6 +44,13 @@ func spawn(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// Spawn is spawn for callers outside this package (the model catalog's
+// fetch): still the one choke point, still LC_ALL=C — no subprocess docket
+// starts is built without it.
+func Spawn(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
+	return spawn(ctx, dir, name, args...)
+}
+
 func run(ctx context.Context, dir string, name string, args ...string) (string, error) {
 	cmd := spawn(ctx, dir, name, args...)
 	var out, errb bytes.Buffer
