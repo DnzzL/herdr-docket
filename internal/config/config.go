@@ -8,12 +8,19 @@ import (
 	"io/fs"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
 )
+
+// automationNameRe is the charset of an [automations.<name>] key — the same
+// rule the Open Factory Spec gives path-derived identities. A name holds no
+// '/', so the Source "automation:<name>/<id>" has exactly one '/' and the
+// prefix "automation:<name>/" matches exactly one automation's tasks.
+var automationNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 type Config struct {
 	MaxRunning int                       `toml:"max_running"`
@@ -260,6 +267,9 @@ func (c Config) validate() error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Automations)) {
 		a := c.Automations[name]
+		if !automationNameRe.MatchString(name) {
+			errs = append(errs, fmt.Errorf("automations.%q: name must match ^[a-z0-9][a-z0-9_-]*$ (a lowercase letter or digit, then lowercase letters, digits, _ or -)", name))
+		}
 		switch {
 		case a.Repo == "":
 			errs = append(errs, fmt.Errorf("automations.%s: repo is required", name))

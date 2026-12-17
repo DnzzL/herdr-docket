@@ -23,7 +23,9 @@ import (
 const automationTimeout = 60 * time.Second
 
 // automationSource is the Source of the tasks an automation creates:
-// "automation:<name>/<id>".
+// "automation:<name>/<id>". Names match ^[a-z0-9][a-z0-9_-]*$ (config
+// validate) and ids hold no '/' or TAB (parseFeed), so the Source has exactly
+// one '/' and no two automations can build the same one.
 func automationSource(name, id string) string { return "automation:" + name + "/" + id }
 
 // runAutomations runs every configured automation whose repo exists on this
@@ -71,6 +73,9 @@ func (c *cmd) runAutomation(ctx context.Context, name string, a config.Automatio
 		}
 		have := map[string]bool{} // the automation's items already tasked
 		for _, t := range tasks {
+			// Names hold no '/' (config validate), so this prefix matches
+			// exactly this automation's Sources; a stored Source that is
+			// not "automation:<name>/<id>" simply never matches.
 			if strings.HasPrefix(t.Source, "automation:"+name+"/") {
 				have[t.Source] = true
 			}
@@ -127,7 +132,11 @@ func (c *cmd) failAutomation(ctx context.Context, name string, a config.Automati
 type feedItem struct{ id, title string }
 
 // parseFeed reads an automation command's stdout: one item per line,
-// "<id>\t<title>". Blank and malformed lines are skipped.
+// "<id>\t<title>". Blank and malformed lines are skipped. A line is malformed
+// when it does not hold exactly one TAB, when the id or the title is empty,
+// or when the id contains '/' or TAB: the Source built from an item is
+// "automation:<name>/<id>", and such an id would make it collide with another
+// automation's, so the line never yields an item.
 func parseFeed(out string) []feedItem {
 	var items []feedItem
 	for _, line := range strings.Split(out, "\n") {
@@ -135,11 +144,12 @@ func parseFeed(out string) []feedItem {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		id, title, ok := strings.Cut(line, "\t")
-		if !ok {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 2 { // no TAB, or more than one: the id would hold a TAB
 			continue
 		}
-		if id, title = strings.TrimSpace(id), strings.TrimSpace(title); id == "" || title == "" {
+		id, title := strings.TrimSpace(fields[0]), strings.TrimSpace(fields[1])
+		if id == "" || title == "" || strings.ContainsAny(id, "/\t") {
 			continue
 		}
 		items = append(items, feedItem{id: id, title: title})
@@ -191,7 +201,7 @@ func (c *cmd) automations(ctx context.Context, args []string) error {
 			continue
 		}
 		v := automationView{Name: name, Repo: a.Repo, Start: a.Start, Agent: a.Agent, Model: a.Model}
-		prefix := "automation:" + name + "/"
+		prefix := "automation:" + name + "/" // exact per automation: names hold no '/'
 		for _, t := range tasks {
 			if strings.HasPrefix(t.Source, prefix) {
 				v.Tasks++
