@@ -51,6 +51,10 @@ const usage = `docket - tasks worked by coding agents in herdr
   show <id> [--all] [--json]                           findings: open ones, or --all
   send <id> "<message>" [--reviewer]                   type into the task's worker (or reviewer) terminal
   accept <id> | reject <id> "<feedback>" | cancel <id>
+  replay <id> [--agent A] [--model M] [--effort E] [--start manual] [--title T]
+                re-run a past task from its starting commit, on a local pin branch
+                (docket/replay/<id>-<n>): never pushed, never merged; cancel it when done
+  replays <id> [--json]                                   the original and its replays: agent·model·effort, state, round, open findings, created
   tick
   captain [--repo DIR] [--space ID]                    a space owns its captain; it adopts its repo's live one
   captains [--json]                                    every captain by repo and space: state, autopilot
@@ -196,6 +200,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.reject(ctx, rest)
 	case "cancel":
 		return c.cancel(ctx, rest)
+	case "replay":
+		return c.replay(ctx, rest)
+	case "replays":
+		return c.replays(ctx, rest)
 	case "tick":
 		return c.tick(ctx, rest)
 	case "captain":
@@ -1167,7 +1175,12 @@ func (c *cmd) show(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(c.out, text)
 	}
-	for _, kv := range [][2]string{{"source", t.Source}, {"status", t.Status}, {"proof", t.Proof}, {"prompt", t.Prompt}} {
+	kvs := [][2]string{{"source", t.Source}, {"bench_of", t.BenchOf}}
+	if t.Agent != "" || t.Model != "" || t.Effort != "" {
+		kvs = append(kvs, [2]string{"agent", who(t)})
+	}
+	kvs = append(kvs, [2]string{"status", t.Status}, [2]string{"proof", t.Proof}, [2]string{"prompt", t.Prompt})
+	for _, kv := range kvs {
 		if kv[1] != "" {
 			fmt.Fprintf(c.out, "%s: %s\n", kv[0], kv[1])
 		}
@@ -1242,6 +1255,9 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 		}
 		if v.Source != "" {
 			fmt.Fprintf(c.out, "  [source: %s]", v.Source)
+		}
+		if v.IsReplay() {
+			fmt.Fprintf(c.out, "  [replay of %s]", v.BenchOf)
 		}
 		if len(v.WaitingOn) > 0 {
 			fmt.Fprintf(c.out, "  (%s)", waitText(v.WaitingOn, tasks))

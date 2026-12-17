@@ -73,8 +73,8 @@ type Finding struct {
 // every reader sees the same shape. Those of an earlier round count as fixed:
 // nobody was asked to track them, and a reviewer running under the old brief
 // must never have its verdict refused for them. This round's stay open.
-// Source needs no upgrade: a row stored before it existed unmarshals to "",
-// which reads as a task a person added.
+// Source and BenchOf need no upgrade: a row stored before they existed
+// unmarshals to "", which reads as a task a person added, not a replay.
 func (t Task) Upgrade() Task {
 	t.Findings = slices.Clone(t.Findings)
 	for i := range t.Findings {
@@ -110,7 +110,8 @@ type Task struct {
 	Machine   string    `json:"machine"`
 	Title     string    `json:"title"`
 	Prompt    string    `json:"prompt"`
-	Source    string    `json:"source,omitempty"` // where the task came from: "automation:<name>/<id>"; "" when a person added it
+	Source    string    `json:"source,omitempty"`   // where the task came from: "automation:<name>/<id>"; "" when a person added it
+	BenchOf   string    `json:"bench_of,omitempty"` // the original task's id when this is a replay of it; "" otherwise
 	State     State     `json:"state"`
 	Start     Start     `json:"start"`
 	Agent     string    `json:"agent"`
@@ -303,8 +304,15 @@ func (t Task) Blocking() bool {
 	return false
 }
 
+// IsReplay reports whether t replays another task's work (BenchOf set).
+func (t Task) IsReplay() bool { return t.BenchOf != "" }
+
 // Accept also takes a running task whose pull request was merged elsewhere.
+// A replay is never accepted: it is never merged; cancel it when done.
 func (t Task) Accept() (Task, error) {
+	if t.IsReplay() {
+		return t, fmt.Errorf("%w: %s is a replay of %s, it is never merged; cancel it when you are done comparing", ErrTransition, t.ID, t.BenchOf)
+	}
 	if t.State != Ready && !(t.State == Running && t.PRState == "merged") {
 		return t, refuse(t, "accept")
 	}

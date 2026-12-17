@@ -128,6 +128,34 @@ func (a Act) HasBranch(ctx context.Context, repo, name string) bool {
 	return err == nil
 }
 
+// ReplayStart is the commit a replay of t starts from: the merge base of t's
+// branch and its base when the branch still exists locally, else t's last
+// recorded base head (BaseHead), else the base tip now. The base is t's Base,
+// or the repo's current branch when t has none.
+func (a Act) ReplayStart(ctx context.Context, t task.Task) (string, error) {
+	base := t.Base
+	if base == "" {
+		var err error
+		if base, err = git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD"); err != nil {
+			return "", err
+		}
+	}
+	if t.Branch != "" && a.HasBranch(ctx, t.Repo, t.Branch) {
+		return git(ctx, t.Repo, "merge-base", t.Branch, base)
+	}
+	if t.BaseHead != "" {
+		return t.BaseHead, nil
+	}
+	return git(ctx, t.Repo, "rev-parse", base)
+}
+
+// PinBranch creates the local branch name at sha: a replay's base pin
+// (docket/replay/<id>-<n>). It stays local: nothing pushes or merges it.
+func (a Act) PinBranch(ctx context.Context, repo, name, sha string) error {
+	_, err := git(ctx, repo, "branch", name, sha)
+	return err
+}
+
 // Prepare gives t its worktree, branch and base the first time it runs.
 // Outside git, the task works in the repo folder itself.
 func (a Act) Prepare(ctx context.Context, t task.Task) (task.Task, error) {
@@ -474,8 +502,9 @@ func (a Act) PRState(ctx context.Context, t task.Task) (state, head string, err 
 }
 
 // Publish pushes the task's branch and opens its pull request the first time.
+// A replay never publishes: pr is off for it, its pin branch stays local.
 func (a Act) Publish(ctx context.Context, t task.Task) (task.Task, error) {
-	if !a.Cfg.PR || t.Branch == "" {
+	if !a.Cfg.PR || t.Branch == "" || t.IsReplay() {
 		return t, nil
 	}
 	if _, err := git(ctx, t.Worktree, "push", "--force-with-lease", "-u", "origin", t.Branch); err != nil {
