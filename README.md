@@ -291,7 +291,12 @@ and never in a repo: `[automations.<name>]` names a `repo` and a `command`.
 On every `tick`, each automation whose canonical repo exists on this machine
 runs `command` through `sh -c` in that repo, capped at 60s (the whole process
 group is killed on timeout). Its stdout lists work items, one `<id><TAB><title>`
-per line; blank and malformed lines are skipped. Each item that no task of
+per line; blank and malformed lines are skipped — a line is malformed when it
+does not hold exactly one TAB, when the id or the title is empty, or when the
+id contains `/` or TAB. The automation's `<name>` must match
+`^[a-z0-9][a-z0-9_-]*$` (config load rejects anything else), so with no `/` in a
+name or an id the Source `automation:<name>/<id>` holds exactly one `/` and can
+never name two different items. Each item that no task of
 that repo bears yet becomes a task through the same path `docket add` uses:
 the item's title, the automation's `prompt` with `{id}` and `{title}`
 replaced, `start`/`agent`/`model` as configured, and the review defaults of
@@ -391,8 +396,10 @@ command = '''osascript -e 'display notification (system attribute "DOCKET_MSG") 
 
 # Inbound work, in the machine file only (never via docket settings, never
 # from a repo): on every tick, command runs in repo and lists work items, one
-# "<id><TAB><title>" per line on stdout; each item no task has yet becomes a
-# task of that repo, shown as "source: automation:<name>/<id>" in ls/show.
+# "<id><TAB><title>" per line on stdout (an id must not be empty or contain / or
+# TAB); each item no task has yet becomes a task of that repo, shown as
+# "source: automation:<name>/<id>" in ls/show. <name> must match
+# ^[a-z0-9][a-z0-9_-]*$, so that Source stays unambiguous.
 [automations.factory]
 repo    = "~/Projets/herdr-docket"   # required; ~ expanded, canonicalized like a [repos] key
 command = "gh issue list --label factory-ready --json number,title --jq '.[] | \\(.number)\\t\\(.title)'"

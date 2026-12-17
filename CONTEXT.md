@@ -69,8 +69,10 @@ One delivery to the captain. It waits while the captain is busy.
 **Automation**:
 An inbound feed in the machine's config file only: a command whose stdout lists
 work items (`<id><TAB><title>` per line), each new one a task of its repo marked
-`source: automation:<name>/<id>`, manual by default. _Avoid_: integration,
-webhook, sync
+`source: automation:<name>/<id>`, manual by default. The `<name>` matches
+`^[a-z0-9][a-z0-9_-]*$` and an `<id>` holds no `/` or TAB (both enforced at
+config load / feed parsing), so that Source always names one item of one
+automation. _Avoid_: integration, webhook, sync
 
 **Locale**:
 Every subprocess docket spawns runs under `LC_ALL=C` (ADR 0012), whatever the

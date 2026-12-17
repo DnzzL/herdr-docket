@@ -24,13 +24,25 @@ every machine that clones it.
   repo exists runs `command` through `sh -c` in that repo, capped at 60s with
   the whole process group killed on timeout (the same shell helper pattern as
   `accept.check`). stdout is one `<id><TAB><title>` per line; blank and
-  malformed lines are skipped.
+  malformed lines are skipped. A line is malformed when it does not hold
+  exactly one TAB, when the id or the title is empty, or when the id contains
+  `/` or TAB — such a line never yields an item.
+- The `<name>` of an `[automations.<name>]` key must match
+  `^[a-z0-9][a-z0-9_-]*$` — the same rule the Open Factory Spec gives
+  path-derived identities — and `validate()` rejects anything else at config
+  load. With no `/` in a name or an id, the Source `automation:<name>/<id>`
+  holds exactly one `/`, so the dedupe prefix `automation:<name>/` matches
+  exactly one automation's tasks. (HD-6, finding F2 of HD-1: before this rule,
+  `a` feeding id `b/1` and `a/b` feeding id `1` both built
+  `automation:a/b/1`, one tick created a single task and `docket automations`
+  counted it for both.)
 - Each item with no task of that repo bearing
   `Source == "automation:<name>/<id>"` becomes a task through the same path
   `docket add` uses (review defaults from `cfg.For(repo)`), with `Source` set.
   Tasks are JSON blobs in the store, so there is no SQL migration: dedupe is a
-  scan of the repo's tasks, and old rows read `Source` as "" — a task a
-  person added.
+  prefix scan of the repo's tasks, and old rows read `Source` as "" — a task a
+  person added. A stored Source that cannot be parsed simply never matches,
+  which is the safe direction.
 - `start` defaults to `manual`: the new task stays todo. `next`/`auto` are an
   explicit opt-in per automation. There is no auto-accept and no merge.
 - A failing command (non-zero exit or timeout) records an event (To
@@ -50,3 +62,8 @@ every machine that clones it.
   person starts it.
 - A SQL migration or a unique index for dedupe: tasks are JSON blobs, and the
   scan is over one repo's tasks once a minute.
+- Letting `/` into a name or a feed id and matching Sources by parsing them:
+  the prefix `automation:<name>/` is only exact because names and ids are
+  charset-restricted; parsing stored Sources instead would trust old rows to
+  be well-formed, and a row that is not just never matches — the fail-closed
+  direction.
