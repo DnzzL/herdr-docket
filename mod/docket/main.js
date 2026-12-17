@@ -28,6 +28,10 @@ const DIFF_SHOWN = 300; // lines of one file's diff before "Show all"
 // An error can quote a whole command: keep the panel readable.
 const short = (s) => (s.length > 240 ? s.slice(0, 240) + "…" : s);
 
+// The catalog's context window and per-MTok prices, as docket prints them.
+const ctxLabel = (n) => (n > 0 ? `${Math.floor(n / 1000)}K` : "?");
+const priceLabel = (v) => `$${v}/MTok`;
+
 // Where a setting's value comes from, as each scope of the settings screen says it.
 // In a repo, anything the repo doesn't set comes from Everywhere.
 const SOURCE = {
@@ -63,7 +67,9 @@ export default class Docket extends View {
     this.pilotEdit = false; // the interval and direction fields are open
     this.captainWhy = "";   // why the last Captain click could not start one
     this.prefs = null;      // the settings view, when open
-    this.agents = [];       // docket agents --json: {agents: [{name, models, model, efforts, tiers}], roles}
+    this.agents = [];       // docket agents --json: {agents: [{name, models, model (takes {model}), efforts, tiers: model → label incl. price, provider}], roles: {role → {agent, model, effort, keys}}}
+    this.catalogs = {};     // "machine:agent" → null (loading) | {doc} | {error}: docket models --agent A --json, cache-first
+    this.modelsOpen = {};   // role → its Models disclosure in the settings screen is open
     this.dropdown = null;   // id of the open dropdown
     this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
     this.every = InputState.new({ placeholder: "Every: 60m" });
@@ -254,6 +260,27 @@ export default class Docket extends View {
 
   agent(name) { return this.agents.find((a) => a.name === name); }
 
+  catKey(agent) { return `${this.prefs?.machine ?? ""}:${agent}`; }
+
+  // The agent's cached models.dev catalog: docket models --agent A --json,
+  // cache-first (a stale or missing cache is fetched once; offline, the cache
+  // of any age is used). Keyed by machine:agent, loaded once per settings view.
+  loadCatalog(cx, agent) {
+    const key = this.catKey(agent);
+    if (this.catalogs[key] !== undefined) return; // loading, or loaded
+    this.catalogs[key] = null;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await docket(["models", "--agent", agent, "--json"], { on: this.prefs?.machine || null, timeout: 45000 });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().replace(/^docket: /, ""));
+        this.catalogs[key] = { doc: JSON.parse(r.stdout) };
+      } catch (e) {
+        this.catalogs[key] = { error: String(e.message ?? e) };
+      }
+      cx.notify();
+    });
+  }
+
   modelOptions(agentName, current) {
     const a = this.agent(agentName);
     if (a && !a.model) return [["", "Set in the agent's own config"]];
@@ -362,22 +389,79 @@ export default class Docket extends View {
           .child(Textarea.new(st).w_full().h_full().text_size(12)))
         .child(h_flex().justify_end().child(this.button(`dk-p-save-${k}`, "Save", false, (_e, cx) => this.setPref(cx, k, st.value().trim()), t)));
     };
+    // the cached models.dev catalog of a role's agent: one row per model with
+    // its context, prices, reasoning flag and price-derived tier badge; a model
+    // in the agent's `models` list carries a *. Clicking a row (an agent that
+    // takes {model}) sets the role's model, the same act() path as the dropdown.
+    const catalogView = (r, agent) => {
+      const a = this.agent(agent);
+      if (!agent) return div();
+      if (!a?.provider) return div().pl(16).text_size(11.5).text_color(t.dim)
+        .child(`set [agents.${agent}] provider to browse its catalog`);
+      const cat = this.catalogs[this.catKey(agent)];
+      if (!cat) return div().pl(16).text_size(11.5).text_color(t.dim).child("Loading…");
+      if (cat.error) return div().pl(16).text_size(11.5).text_color(t.blocked).child(short(cat.error));
+      const doc = cat.doc;
+      const cur = value(`${r}.model`);
+      const rows = [];
+      for (const pr of doc.providers ?? []) for (const m of pr.models ?? []) rows.push(m);
+      return v_flex().pl(16).gap(2)
+        .child(div().pb(2).text_size(11).text_color(t.dim)
+          .child(`catalog ${doc.source} · cached ${doc.fetched_at} · TTL ${doc.ttl}`))
+        .children(rows.map((m) => {
+          const canPick = Boolean(a?.model);
+          const isCur = cur === m.id;
+          return h_flex().id(`dk-cm-${r}-${m.id}`).gap(8).px(6).py(4).rounded(6).items_center().flex_wrap()
+            .bg(isCur ? t.selected : t.popover)
+            .when(canPick, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+              .on_click((_e, cx) => this.setPref(cx, `${r}.model`, m.id)))
+            .child(div().w(10).flex_none().text_color(t.accent).child(m.in_agent_models ? "*" : ""))
+            .child(div().flex_1().min_w_0().truncate().text_size(12).child(m.name))
+            .child(div().flex_none().text_size(10.5).text_color(t.dim).truncate().child(m.id))
+            .child(div().flex_none().text_size(10.5).text_color(t.dim).child(ctxLabel(m.context)))
+            .when(m.input_per_mtok != null || m.output_per_mtok != null, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim)
+              .child(`in ${m.input_per_mtok != null ? priceLabel(m.input_per_mtok) : "?"} · out ${m.output_per_mtok != null ? priceLabel(m.output_per_mtok) : "?"}`)))
+            .when(Boolean(m.reasoning), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("reasoning")))
+            .when(Boolean(m.tier_label), (el) => el.child(this.badge(m.tier_label, t)))
+            .when(isCur, (el) => el.child(div().flex_none().text_color(t.accent).child("✓")));
+        }));
+    };
     // an agent, its model and its reasoning: one block per role
     const role = (r) => {
       const agent = value(`${r}.agent`);
+      const a = this.agent(agent);
+      const prov = a?.provider ?? ""; // dim label next to the agent select; none: no label
       const efforts = this.effortOptions(agent);
+      const mOpen = Boolean(this.modelsOpen[r]);
+      const cat = this.catalogs[this.catKey(agent)];
+      const nModels = cat?.doc ? (cat.doc.providers ?? []).reduce((s, pr) => s + (pr.models ?? []).length, 0) : 0;
       return v_flex().gap(6)
         .child(h_flex().gap(8)
-          .child(v_flex().flex_1().gap(4).child(this.small("Agent", t)).child(this.select(`dk-sel-${r}.agent`, agent,
-            this.agents.map((a) => [a.name, a.name]), (val, cx) =>
-              // another agent: its own default model, never the old agent's
-              this.act(cx, p.machine, ["settings", "set", `${r}.agent`, val, ...this.scopeArgs()], (cx) =>
-                this.act(cx, p.machine, ["settings", "set", `${r}.model`, "", ...this.scopeArgs()], (cx) => this.loadPrefs(cx))), t)))
+          .child(h_flex().flex_1().gap(6).items_center()
+            .child(v_flex().flex_1().gap(4).child(this.small("Agent", t)).child(this.select(`dk-sel-${r}.agent`, agent,
+              this.agents.map((x) => [x.name, x.name]), (val, cx) =>
+                // another agent: its own default model, never the old agent's
+                this.act(cx, p.machine, ["settings", "set", `${r}.agent`, val, ...this.scopeArgs()], (cx) =>
+                  this.act(cx, p.machine, ["settings", "set", `${r}.model`, "", ...this.scopeArgs()], (cx) => {
+                    if (this.modelsOpen[r]) this.loadCatalog(cx, val);
+                    this.loadPrefs(cx);
+                  })), t)))
+            .when(Boolean(prov), (el) => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(prov))))
           .child(v_flex().flex_1().gap(4).child(this.small("Model", t)).child(this.select(`dk-sel-${r}.model`, value(`${r}.model`),
             this.modelOptions(agent, value(`${r}.model`)), (val, cx) => this.setPref(cx, `${r}.model`, val), t))))
         .child(efforts.length
           ? v_flex().gap(4).child(this.small("Reasoning", t)).child(chips(`${r}.effort`, efforts))
-          : this.small("This agent has no reasoning setting.", t));
+          : this.small("This agent has no reasoning setting.", t))
+        .child(v_flex().gap(4)
+          .child(h_flex().id(`dk-models-${r}`).gap(6).items_center().cursor_pointer()
+            .on_click((_e, cx) => {
+              this.modelsOpen[r] = !mOpen;
+              if (this.modelsOpen[r] && a?.provider) this.loadCatalog(cx, agent);
+              cx.notify();
+            })
+            .child(div().w(10).text_color(t.dim).child(mOpen ? "⌄" : "›"))
+            .child(this.small(`Models${nModels ? ` (${nModels})` : ""}`, t)))
+          .when(mOpen, (el) => el.child(catalogView(r, agent))));
     };
     // one setting: name, what it does, where its value comes from, its control
     const setting = (keys, label, about, control, inline) => {
