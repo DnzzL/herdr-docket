@@ -25,7 +25,7 @@ cleanup() {
 	# no lsof (Linux): find the app by its home in /proc/*/environ
 	for p in /proc/[0-9]*; do
 		[ -r "$p/environ" ] || continue
-		tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -q "^HERDR_APP_HOME=$T\$" && kill "${p#/proc/}" 2>/dev/null
+		if ( tr '\0' '\n' <"$p/environ" ) 2>/dev/null | grep -q "^HERDR_APP_HOME=$T\$"; then kill "${p#/proc/}" 2>/dev/null; fi
 	done
 	sleep 2
 	# the isolated core: its holder carries our state dir, its launcher is the parent
