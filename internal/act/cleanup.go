@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -89,8 +88,14 @@ func processesIn(ctx context.Context, dir string) []int {
 		}
 		return pids
 	}
-	// lsof exits 1 when some process can't be read: its output still counts.
-	out, _ := exec.CommandContext(ctx, "lsof", "-a", "-d", "cwd", "-Fpn").Output() //nolint:errcheck
+	return lsofIn(ctx, dir, self, in)
+}
+
+// lsofIn is processesIn's fallback where /proc does not exist. lsof exits 1
+// when some process can't be read: its output still counts.
+func lsofIn(ctx context.Context, dir string, self int, in func(string) bool) []int {
+	out, _ := spawn(ctx, "", "lsof", "-a", "-d", "cwd", "-Fpn").Output() //nolint:errcheck
+	var pids []int
 	pid := 0
 	for _, line := range strings.Split(string(out), "\n") {
 		switch {

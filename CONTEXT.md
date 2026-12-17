@@ -72,6 +72,11 @@ work items (`<id><TAB><title>` per line), each new one a task of its repo marked
 `source: automation:<name>/<id>`, manual by default. _Avoid_: integration,
 webhook, sync
 
+**Locale**:
+Every subprocess docket spawns runs under `LC_ALL=C` (ADR 0012), whatever the
+machine's locale: output docket matches on or parses (git/gh errors,
+automation feeds) stays English. _Avoid_: translation, i18n
+
 **Merge**:
 What happens to a ready task: ask (the person accepts), checks (it is accepted
 once its pull request checks pass) or auto (it is accepted at once).

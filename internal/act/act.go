@@ -29,9 +29,23 @@ type Act struct {
 	Data   string        // docket's data folder (proof copies)
 }
 
-func run(ctx context.Context, dir string, name string, args ...string) (string, error) {
+// spawn builds every subprocess docket starts in this package — there is
+// no other way to get an *exec.Cmd here, so no caller can forget the locale.
+// git and gh translate their output, and act matches on some of it ("checked
+// out", "no checks reported"), while automation commands' stdout is parsed
+// (id<TAB>title) and their error text lands in events and notifies: pin
+// every child to LC_ALL=C whatever the parent env says. Go's exec keeps the
+// last value of a duplicated key, so this wins over any parent LC_ALL/LANG.
+// dir "" leaves the caller's cwd.
+func spawn(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	return cmd
+}
+
+func run(ctx context.Context, dir string, name string, args ...string) (string, error) {
+	cmd := spawn(ctx, dir, name, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -54,8 +68,7 @@ func run(ctx context.Context, dir string, name string, args ...string) (string, 
 // the pipes open can't hang the call past WaitDelay. A failing command's
 // error carries the end of its stderr (or stdout), and says when ctx killed it.
 func RunShell(ctx context.Context, dir, cmdline string) (string, error) {
-	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
-	cmd.Dir = dir
+	cmd := spawn(ctx, dir, "sh", "-c", cmdline)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group, not just sh
 	cmd.WaitDelay = 5 * time.Second
@@ -339,7 +352,7 @@ func (a Act) State(ctx context.Context, addr string) (alive, busy bool, err erro
 // Agent is State's source: whether the terminal lives, and what hc says its
 // agent is doing ("working", "blocked", "idle", "done"; "" when it doesn't say).
 func (a Act) Agent(ctx context.Context, addr string) (alive bool, agent string, err error) {
-	out, err := exec.CommandContext(ctx, "hc", "get", addr, "--json").Output()
+	out, err := spawn(ctx, "", "hc", "get", addr, "--json").Output()
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 3 {
 		return false, "", nil
 	}
@@ -579,8 +592,7 @@ func (a Act) runCheck(ctx context.Context, t task.Task, tip string) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "sh", "-c", cmdline)
-	cmd.Dir = dir
+	cmd := spawn(cctx, dir, "sh", "-c", cmdline)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group, not just sh
 	cmd.WaitDelay = 5 * time.Second                                                      // a child holding the pipes open can't hang us
@@ -708,8 +720,8 @@ func (a Act) Notify(ctx context.Context, title, msg string) error {
 	if a.Cfg.Notify.Command == "" {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "sh", "-c", a.Cfg.Notify.Command)
-	cmd.Env = append(os.Environ(), "DOCKET_TITLE="+title, "DOCKET_MSG="+msg)
+	cmd := spawn(ctx, "", "sh", "-c", a.Cfg.Notify.Command)
+	cmd.Env = append(cmd.Env, "DOCKET_TITLE="+title, "DOCKET_MSG="+msg) // values travel only in the environment
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return errors.New("notify: " + strings.TrimSpace(string(out)))
 	}
