@@ -73,6 +73,8 @@ type Finding struct {
 // every reader sees the same shape. Those of an earlier round count as fixed:
 // nobody was asked to track them, and a reviewer running under the old brief
 // must never have its verdict refused for them. This round's stay open.
+// Source needs no upgrade: a row stored before it existed unmarshals to "",
+// which reads as a task a person added.
 func (t Task) Upgrade() Task {
 	t.Findings = slices.Clone(t.Findings)
 	for i := range t.Findings {
@@ -108,6 +110,7 @@ type Task struct {
 	Machine   string    `json:"machine"`
 	Title     string    `json:"title"`
 	Prompt    string    `json:"prompt"`
+	Source    string    `json:"source,omitempty"` // where the task came from: "automation:<name>/<id>"; "" when a person added it
 	State     State     `json:"state"`
 	Start     Start     `json:"start"`
 	Agent     string    `json:"agent"`

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +30,9 @@ type Config struct {
 	Agents     map[string]Agent          `toml:"agents"`
 	Notify     Notify                    `toml:"notify"`
 	Repos      map[string]toml.Primitive `toml:"repos"`
+	// Automations are machine-file only: never a docket settings key, never a
+	// [repos."…"] override, never read from a repo.
+	Automations map[string]Automation `toml:"automations"`
 
 	md         toml.MetaData
 	everywhere map[string]string            // set from docket settings, over the file's globals
@@ -106,6 +110,19 @@ type Notify struct {
 	Command string `toml:"command"`
 }
 
+// Automation is one inbound feed: on every tick, Command runs in Repo and its
+// stdout lists external work items, one "<id>\t<title>" per line; each item
+// no task of the repo has yet becomes a task (Source "automation:<name>/<id>").
+// New tasks are manual by default: nothing runs without a person.
+type Automation struct {
+	Repo    string `toml:"repo"`    // required; expanded and canonicalized like a [repos."…"] key
+	Command string `toml:"command"` // required; run through sh -c in Repo, capped by a timeout on tick
+	Prompt  string `toml:"prompt"`  // the task's prompt; {id} and {title} are replaced per item
+	Start   string `toml:"start"`   // manual (default) | next | auto
+	Agent   string `toml:"agent"`   // optional; validated like docket add --agent
+	Model   string `toml:"model"`   // optional
+}
+
 func Default() Config {
 	return Config{
 		MaxRunning: 4,
@@ -157,6 +174,18 @@ func Load(path, home string) (Config, error) {
 		repos[canonical(Expand(k, home))] = v
 	}
 	c.Repos = repos
+	for name, a := range c.Automations {
+		if a.Repo != "" { // "" stays "": validate() reports it as missing
+			a.Repo = canonical(Expand(a.Repo, home))
+		}
+		if a.Start == "" {
+			a.Start = "manual"
+		}
+		if a.Prompt == "" {
+			a.Prompt = "Work on #{id}: {title}"
+		}
+		c.Automations[name] = a
+	}
 	return c, c.validate()
 }
 
@@ -176,6 +205,9 @@ func (c Config) For(repo string) (Config, error) {
 		var m map[string]any
 		if err := c.md.PrimitiveDecode(p, &m); err != nil {
 			return c, fmt.Errorf("config repos.%q: %v", repo, err)
+		}
+		if _, ok := m["automations"]; ok {
+			return c, fmt.Errorf("config repos.%q: automations is a machine-level table, not per-repo", repo)
 		}
 		out.dropModels(func(k string) bool { return defined(m, strings.Split(k, ".")) })
 	}
@@ -224,6 +256,25 @@ func (c Config) validate() error {
 	for _, a := range []string{c.Worker.Agent, c.Review.Agent, c.Captain.Agent} {
 		if len(c.Agents[a].Command) == 0 {
 			errs = append(errs, fmt.Errorf("agent %q has no [agents.%s] command", a, a))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Automations)) {
+		a := c.Automations[name]
+		switch {
+		case a.Repo == "":
+			errs = append(errs, fmt.Errorf("automations.%s: repo is required", name))
+		case a.Command == "":
+			errs = append(errs, fmt.Errorf("automations.%s: command is required", name))
+		}
+		switch a.Start {
+		case "manual", "next", "auto":
+		default:
+			errs = append(errs, fmt.Errorf("automations.%s: start is manual, next or auto, not %q", name, a.Start))
+		}
+		if a.Agent != "" {
+			if _, err := c.Argv(a.Agent, "", ""); err != nil {
+				errs = append(errs, fmt.Errorf("automations.%s: agent: %v", name, err))
+			}
 		}
 	}
 	return errors.Join(errs...)

@@ -58,8 +58,9 @@ const usage = `docket - tasks worked by coding agents in herdr
   autopilot note "<progress>"                          (captain)
   settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
   agents [--json]                                      the agents, their models and efforts
+  automations [--repo DIR] [--json]                    the [automations] feeds of the config file, and the tasks each created
   events [--repo DIR] [--follow] [--only STATE[,STATE]]  one line per transition; --follow: only new ones, until stopped;
-                                                       --only: just those targets (queued running review ready done failed cancelled idle pr-merged pr-newer pr-closed)
+                                                       --only: just those targets (queued running review ready done failed cancelled idle pr-merged pr-newer pr-closed automation)
   notify "<one line>" [--repo DIR]                     tell the person, through notify.command
   --on MACHINE <command>   run the command on another herdr machine
 
@@ -207,6 +208,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.settings(ctx, rest)
 	case "agents":
 		return c.agents(rest)
+	case "automations":
+		return c.automations(ctx, rest)
 	case "notify":
 		return c.notifyCmd(ctx, rest)
 	case "events":
@@ -870,7 +873,9 @@ func (c *cmd) verdict(ctx context.Context, args []string) error {
 	return err
 }
 
-// tick fails tasks whose agent has ended, then fills every repo's free slots.
+// tick fails tasks whose agent has ended, then fills every repo's free slots,
+// then runs each configured automation whose repo exists (new items become
+// tasks of their repo), then wakes the due autopilots.
 func (c *cmd) tick(ctx context.Context, args []string) error {
 	if _, err := parse(flag.NewFlagSet("tick", flag.ContinueOnError), args, 0, "no arguments"); err != nil {
 		return err
@@ -928,6 +933,7 @@ func (c *cmd) tick(ctx context.Context, args []string) error {
 		err := c.st.Do(ctx, func(x *store.Tx) (err error) { started, err = c.fill(x, repo); return err })
 		errs = append(errs, err, c.apply(ctx, started))
 	}
+	errs = append(errs, c.runAutomations(ctx))
 	errs = append(errs, c.wakePilots(ctx))
 	return errors.Join(errs...)
 }
@@ -1161,7 +1167,7 @@ func (c *cmd) show(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(c.out, text)
 	}
-	for _, kv := range [][2]string{{"status", t.Status}, {"proof", t.Proof}, {"prompt", t.Prompt}} {
+	for _, kv := range [][2]string{{"source", t.Source}, {"status", t.Status}, {"proof", t.Proof}, {"prompt", t.Prompt}} {
 		if kv[1] != "" {
 			fmt.Fprintf(c.out, "%s: %s\n", kv[0], kv[1])
 		}
@@ -1234,6 +1240,9 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 		if v.NeedsYou != nil {
 			fmt.Fprintf(c.out, "  [needs you: %s]", *v.NeedsYou)
 		}
+		if v.Source != "" {
+			fmt.Fprintf(c.out, "  [source: %s]", v.Source)
+		}
 		if len(v.WaitingOn) > 0 {
 			fmt.Fprintf(c.out, "  (%s)", waitText(v.WaitingOn, tasks))
 		}
@@ -1303,8 +1312,9 @@ func (c *cmd) notifyCmd(ctx context.Context, args []string) error {
 }
 
 // eventTargets are the values an event's To takes: every state a task moves
-// into, plus the "idle" and "pr-merged"/"pr-newer"/"pr-closed" pseudo-transitions that tick records.
-var eventTargets = []string{"queued", "running", "review", "ready", "done", "failed", "cancelled", "idle", "pr-merged", "pr-newer", "pr-closed"}
+// into, plus the "idle" and "pr-merged"/"pr-newer"/"pr-closed" pseudo-transitions that tick records,
+// and "automation" for a failed [automations] command.
+var eventTargets = []string{"queued", "running", "review", "ready", "done", "failed", "cancelled", "idle", "pr-merged", "pr-newer", "pr-closed", "automation"}
 
 // events prints the repo's transitions, one line each: task, from → to, round,
 // reason. With --follow it prints only the ones to come, until stopped.

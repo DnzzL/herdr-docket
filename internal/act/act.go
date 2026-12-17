@@ -48,6 +48,39 @@ func run(ctx context.Context, dir string, name string, args ...string) (string, 
 	return strings.TrimSpace(out.String()), nil
 }
 
+// RunShell runs cmdline through "sh -c" in dir and returns its trimmed
+// stdout, like run("sh", "-c", cmdline) with the timeout runCheck uses: the
+// command's whole process group is killed when ctx ends, and a child holding
+// the pipes open can't hang the call past WaitDelay. A failing command's
+// error carries the end of its stderr (or stdout), and says when ctx killed it.
+func RunShell(ctx context.Context, dir, cmdline string) (string, error) {
+	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
+	cmd.Dir = dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group, not just sh
+	cmd.WaitDelay = 5 * time.Second
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = strings.TrimSpace(out.String())
+		}
+		if len(msg) > 300 {
+			msg = "…" + msg[len(msg)-300:]
+		}
+		if ctx.Err() != nil {
+			msg += " (killed: " + ctx.Err().Error() + ")"
+		}
+		line := "sh -c " + cmdline
+		if len(line) > 80 {
+			line = line[:80] + "…"
+		}
+		return "", fmt.Errorf("%s: %v: %s", line, err, msg)
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return run(ctx, dir, "git", args...)
 }
