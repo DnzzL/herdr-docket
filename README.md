@@ -50,12 +50,16 @@ running/review ──agent ended (tick)──▶ failed ──start──▶ que
 go install github.com/DnzzL/herdr-docket/cmd/docket@latest   # or, from a clone: make install   (PREFIX=… to move it)
 for m in docket docket-artifacts docket-graph docket-tabs; do ln -s "$PWD/mod/$m" ~/.config/herdr-app/mods/$m; done
 ln -s "$PWD/layouts/docket.json" ~/.config/herdr-app/layouts/docket.json
-herdr-app do layout.switch '{"name":"docket"}'   # Files · Changes · Tasks · Proofs · Graph · Automations on the right
+herdr-app do layout.switch '{"name":"docket"}'   # Tasks · Proofs · Changes · Files · Graph · Automations on the right
 ```
 
-The `docket` layout is herdr's `main` with a right-hand panel and five tabs:
-Files, Changes, Tasks, Proofs, Graph and Automations. Proofs lists every task's
-proof, newest first. Graph draws the `--after` links as one left-to-right chain
+The `docket` layout is herdr's `main` with a right-hand panel and six tabs, in
+the order you accept a task: **Tasks** (the queue, with a small badge per task
+when it has the metadata: `auto:<name>` for an automation's inbound task,
+`replay of <id>` for one re-run from another, the `agent·model` that worked
+it), **Proofs** (the evidence you read before accepting), **Changes** (the diff),
+**Files** (the file tree), **Graph** and **Automations**. Proofs lists every
+task's proof, newest first. Graph draws the `--after` links as one left-to-right chain
 per repo, coloured by state; it shows chains with an unfinished task (a toggle
 shows all), and a click opens the task's conversation. Automations is the `automations` mod from
 herdr-automations, for prompts on a cron; its tab stays empty without it. Instead of the layout, you can open `docket`, `docket-artifacts` and `docket-graph`

@@ -254,8 +254,11 @@ export default class Docket extends View {
   modelOptions(agentName, current) {
     const a = this.agent(agentName);
     if (a && !a.model) return [["", "Set in the agent's own config"]];
-    const opts = [["", "Agent's default"], ...(a?.models ?? []).map((m) => [m, m])];
-    if (current && !opts.some(([v]) => v === current)) opts.push([current, current]);
+    // a model's tier, when the agent's `tiers` names one: "opus (premium)"
+    const tier = (m) => (typeof a?.tiers === "string" ? a.tiers : a?.tiers?.[m]) || null;
+    const label = (m) => { const tr = tier(m); return tr ? `${m} (${tr})` : m; };
+    const opts = [["", "Agent's default"], ...(a?.models ?? []).map((m) => [m, label(m)])];
+    if (current && !opts.some(([v]) => v === current)) opts.push([current, label(current)]);
     return opts;
   }
 
@@ -583,17 +586,36 @@ export default class Docket extends View {
     return div().w(9).h(9).mt(5).rounded(5).flex_none().bg(color);
   }
 
+  // A task's own metadata as small dim badges, only for the fields its JSON
+  // actually carries (old tasks lack them): an automation's inbound task, a
+  // replay of another task, and the agent·model that worked it.
+  badges(task, t) {
+    const out = [];
+    const src = task.source ? String(task.source).replace(/^automation:/, "") : "";
+    if (src) out.push(this.badge(`auto:${src}`, t));
+    if (task.bench_of) out.push(this.badge(`replay of ${task.bench_of}`, t));
+    const am = [task.agent, task.model].filter(Boolean).join("·");
+    if (am) out.push(div().pt(1).text_size(10.5).text_color(t.dim).child(am));
+    return out;
+  }
+
+  badge(label, t) {
+    return div().px(6).py(1).rounded(4).bg(t.raised).text_color(t.dim).text_size(10.5).child(label);
+  }
+
   row(task, t) {
     const n = this.needs(task);
     const sub = [task.id, n ? { accept: "Ready to accept", failed: "Failed", reply: task.status?.startsWith("needs you:") ? task.status : "Waits for your reply", idle: "Worker idle", closed: "PR closed", newer: "Merged PR has newer commits" }[n] : task.state === "review" ? "In review" : task.status, base(task.repo), task.machine]
       .filter(Boolean).join(" · ");
+    const badges = this.badges(task, t);
     return h_flex().id(`dk-r-${task.machine}-${task.id}`).px(8).py(7).gap(10).rounded(8).items_start().cursor_pointer()
       .hover((s) => s.bg(t.hover))
       .on_click((_e, cx) => { this.open = { id: task.id, machine: task.machine }; this.message = ""; this.loadProof(task, cx); cx.notify(); })
       .child(this.dot(task, t))
       .child(v_flex().flex_1().min_w_0().gap(2)
         .child(div().truncate().child(task.title))
-        .child(div().truncate().text_size(11.5).text_color(t.dim).child(sub)));
+        .child(div().truncate().text_size(11.5).text_color(t.dim).child(sub))
+        .when(badges.length > 0, (el) => el.child(h_flex().gap(4).flex_wrap().children(badges))));
   }
 
   openTask() {
