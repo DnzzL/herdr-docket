@@ -66,6 +66,12 @@ A repo's switch that wakes its captain on a schedule and on task events
 **Wake**:
 One delivery to the captain. It waits while the captain is busy.
 
+**Automation**:
+An inbound feed in the machine's config file only: a command whose stdout lists
+work items (`<id><TAB><title>` per line), each new one a task of its repo marked
+`source: automation:<name>/<id>`, manual by default. _Avoid_: integration,
+webhook, sync
+
 **Merge**:
 What happens to a ready task: ask (the person accepts), checks (it is accepted
 once its pull request checks pass) or auto (it is accepted at once).

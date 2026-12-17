@@ -80,7 +80,9 @@ docket add "Portal API" --base feat/portal   # branch from, rebase on and accept
 docket ls                       # this repo's tasks, under a "repo DIR" line (--all: every repo)
                                 # outside git, with no tasks there: "no repo here: use --repo DIR or --all"
                                 # "[needs you: accept|closed|newer|failed|idle|reply]" ends a line that waits on you
-docket show FP-12               # state, status, findings, proof
+                                # an automation's task also shows "[source: automation:<name>/<id>]"
+docket show FP-12               # state, status, findings, proof (a "source:" line when it came from an automation)
+docket automations              # the [automations] feeds of the config file, and the tasks each created (--repo DIR, --json)
 docket accept FP-12             # merge into the base branch, remove the worktree
 docket reject FP-12 "also handle the empty list"
 docket start FP-13 --next       # a todo or failed task, ahead of the queue
@@ -182,6 +184,9 @@ Agents are its children: herdr-app only gives a pane (Open conversation, the
 Captain tab) to a terminal that has a parent. Each run, `tick`:
 
 - fails tasks whose agent has ended, and starts queued tasks in free slots;
+- runs each configured `[automations.<name>]` whose repo is on this machine:
+  its command lists work items and each new one becomes a task of its repo,
+  manual by default (see Automations below);
 - flags a running task whose worker has been idle (`hc` says idle or done) for
   `idle_after`: `ls` and `show` say "needs you: idle", an event and a
   notification go out, and the captain's autopilot is woken. The worker
@@ -274,6 +279,35 @@ When the direction names a stopping goal, the captain turns autopilot off once
 the goal is met. Ideas on a schedule work the same way: a direction like
 "propose 3 ideas as tasks" adds tasks that wait for you to start them.
 
+## Automations
+
+An **automation** brings inbound work in, inspired by the Open Factory Spec
+but local and safe. It lives in the machine's config file only —
+`$DOCKET_CONFIG` / `~/.config/docket/config.toml` — never in `docket settings`
+and never in a repo: `[automations.<name>]` names a `repo` and a `command`.
+
+On every `tick`, each automation whose canonical repo exists on this machine
+runs `command` through `sh -c` in that repo, capped at 60s (the whole process
+group is killed on timeout). Its stdout lists work items, one `<id><TAB><title>`
+per line; blank and malformed lines are skipped. Each item that no task of
+that repo bears yet becomes a task through the same path `docket add` uses:
+the item's title, the automation's `prompt` with `{id}` and `{title}`
+replaced, `start`/`agent`/`model` as configured, and the review defaults of
+the repo's settings. `ls` and `show` print its origin as
+`source: automation:<name>/<id>`, and dedupe is by that Source, so a later tick
+adds nothing again.
+
+New tasks are `manual` by default: nothing runs without a person. `start =
+"next"` or `"auto"` is an explicit opt-in per automation; there is no
+auto-accept and no merge. A command that fails (non-zero exit or timeout)
+records an event (`docket events --only automation`) and sends a notify, and
+tick continues with the other automations. An automation whose repo is not
+on this machine is skipped.
+
+```bash
+docket automations [--repo DIR] [--json]   # the feeds, and the tasks each created
+```
+
 ## Settings
 
 The panel's ⚙ button opens the settings for every repo. "Only <repo>" switches
@@ -352,6 +386,19 @@ command = ["vibe", "--trust", "--agent", "auto-approve"]
 [notify]                           # $DOCKET_TITLE and $DOCKET_MSG are set
 command = '''osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")' '''
 # phone: command = 'curl -s -d "$DOCKET_TITLE: $DOCKET_MSG" ntfy.sh/<your-topic>'
+
+# Inbound work, in the machine file only (never via docket settings, never
+# from a repo): on every tick, command runs in repo and lists work items, one
+# "<id><TAB><title>" per line on stdout; each item no task has yet becomes a
+# task of that repo, shown as "source: automation:<name>/<id>" in ls/show.
+[automations.factory]
+repo    = "~/Projets/herdr-docket"   # required; ~ expanded, canonicalized like a [repos] key
+command = "gh issue list --label factory-ready --json number,title --jq '.[] | \\(.number)\\t\\(.title)'"
+                                     # (\\ and \\t are TOML escapes: the shell sees \( and \t, jq makes the TAB)
+prompt  = "Work on #{id}: {title}"  # the task's prompt; {id} and {title} are replaced per item
+start   = "manual"                  # manual (default) | next | auto
+agent   = ""                        # optional, validated like docket add --agent
+model   = ""                        # optional
 
 [repos."~/Projects/portal"]        # overrides for one repo
 max_running = 2
