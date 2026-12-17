@@ -414,8 +414,10 @@ docket automations [--repo DIR] [--json]   # the feeds, and the tasks each creat
 
 The panel's ⚙ button opens the settings for every repo. "Only <repo>" switches
 to the repo of the space you're in: each setting there says whether it comes
-from Everywhere or is set for this repo, with Reset. `docket settings` does the
-same from a shell:
+from Everywhere or is set for this repo, with Reset. Each role block also shows
+its agent's provider and a Models disclosure listing that provider's cached
+models.dev catalog (context, prices, reasoning, price-derived tier; a click on
+a model sets the role's model). `docket settings` does the same from a shell:
 
 ```bash
 docket settings                              # what applies here, and where each value comes from
