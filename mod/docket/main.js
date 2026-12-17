@@ -63,7 +63,7 @@ export default class Docket extends View {
     this.pilotEdit = false; // the interval and direction fields are open
     this.captainWhy = "";   // why the last Captain click could not start one
     this.prefs = null;      // the settings view, when open
-    this.agents = [];       // docket agents: [{name, models, model, efforts}]
+    this.agents = [];       // docket agents --json: {agents: [{name, models, model, efforts, tiers}], roles}
     this.dropdown = null;   // id of the open dropdown
     this.direction = InputState.new({ placeholder: "Direction: what it works toward" });
     this.every = InputState.new({ placeholder: "Every: 60m" });
@@ -243,7 +243,10 @@ export default class Docket extends View {
     cx.spawn(async (cx) => {
       try {
         const r = await docket(["agents", "--json"], { on: machine || null, timeout: 10000 });
-        if (r.code === 0) this.agents = JSON.parse(r.stdout);
+        if (r.code === 0) {
+          const p = JSON.parse(r.stdout);
+          this.agents = Array.isArray(p) ? p : (p.agents ?? []); // older docket: a bare array
+        }
       } catch {}
       cx.notify();
     });

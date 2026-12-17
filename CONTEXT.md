@@ -83,6 +83,12 @@ is never merged — `accept` refuses it, `cancel` ends it — and the original
 task is never modified. `docket replays <id>` lists them side by side.
 _Avoid_: benchmark, re-run, clone
 
+**Tier**:
+A display-only label on one model (`[agents.<name>.tiers]`), like "premium"
+or "cheap": `docket agents` and the panel print it next to the model. It never
+picks a model — only a person does.
+_Avoid_: price, cost class
+
 **Locale**:
 Every subprocess docket spawns runs under `LC_ALL=C` (ADR 0012), whatever the
 machine's locale: output docket matches on or parses (git/gh errors,

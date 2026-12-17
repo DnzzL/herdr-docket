@@ -81,7 +81,8 @@ docket ls                       # this repo's tasks, under a "repo DIR" line (--
                                 # outside git, with no tasks there: "no repo here: use --repo DIR or --all"
                                 # "[needs you: accept|closed|newer|failed|idle|reply]" ends a line that waits on you
                                 # an automation's task also shows "[source: automation:<name>/<id>]"
-docket show FP-12               # state, status, findings, proof (a "source:" line when it came from an automation)
+docket show FP-12               # state, status, findings, proof; "agent: A  model: M  effort: E" when the task
+                                # has them (a "source:" line when it came from an automation)
 docket automations              # the [automations] feeds of the config file, and the tasks each created (--repo DIR, --json)
 docket accept FP-12             # merge into the base branch, remove the worktree
 docket reject FP-12 "also handle the empty list"
@@ -91,6 +92,15 @@ docket cancel FP-14             # stops its agents, removes its worktree (kept i
 docket replay FP-12 [--agent A] [--model M] [--effort E] [--start manual] [--title T]
                                 # re-run FP-12 from its starting commit, on a local pin branch; never pushed, never merged
 docket replays FP-12 [--json]   # FP-12 and its replays: agent·model·effort, state, round, open findings, created
+docket agents [--repo DIR] [--json]
+                                # the agents, their models (with their tier, when one is set) and efforts,
+                                # then this repo's role defaults and the setting keys that change them:
+                                #   claude   models: opus (premium), sonnet, haiku (cheap), fable  effort: yes
+                                #   vibe     models:   effort: no
+                                #   roles for /home/thomas/Projects/portal:
+                                #     worker   claude·sonnet·medium  (worker.agent, worker.model, worker.effort)
+                                #     review   claude·opus·high     (review.agent, review.model, review.effort)
+                                #     captain  claude·sonnet·low    (captain.agent, captain.model, captain.effort)
 ```
 
 A task added with `--after` is not started (`auto` and `next` included) until
@@ -362,7 +372,7 @@ docket settings unset review.rounds
 Values set this way are kept in docket's database and override the config
 file. From weakest to strongest: default, file, everywhere, the file's
 `[repos."…"]` table, then this repo. A value is checked like the file before it
-is kept. Agent commands (`[agents.*]`) and `notify` stay in the file only.
+is kept. Agent commands and model tiers (`[agents.*]`, `[agents.*.tiers]`) and `notify` stay in the file only.
 
 ## Config: `~/.config/docket/config.toml`
 
@@ -414,6 +424,10 @@ every = "60m"
 [agents.claude]
 command = ["claude", "--model", "{model}", "--effort", "{effort}"]
 models = ["opus", "sonnet", "haiku", "fable"]
+[agents.claude.tiers]             # optional, display only: `docket agents` and the panel print
+opus = "premium"                   # "opus (premium)". At most 24 chars, no newline — invalid values
+haiku = "cheap"                    # are rejected at load. A tier never picks a model; only you do.
+                                   # Machine file only, like [agents.*] itself.
 [agents.pi]
 command = ["pi", "--model", "{model}", "--thinking", "{effort}"]
 [agents.codex]

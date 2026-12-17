@@ -96,7 +96,8 @@ if [ "\$1" = agents ]; then
 	tmp=\$(mktemp)
 	"\$real" "\$@" >"\$tmp"; code=\$?
 	if [ \$code -eq 0 ]; then
-		jq 'map(if .name == "claude" then . + {tiers: {opus: "premium", sonnet: "standard", haiku: "cheap", fable: "standard"}} else . end)' "\$tmp"
+		jq 'def add: if .name == "claude" then . + {tiers: {opus: "premium", sonnet: "standard", haiku: "cheap", fable: "standard"}} else . end;
+		    if type == "object" and has("agents") then .agents |= map(add) else map(add) end' "\$tmp"
 	else
 		cat "\$tmp" >&2
 	fi

@@ -4,6 +4,7 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
+- `docket agents [--repo DIR] [--json]` also shows each model's **tier** — an optional display-only label from `[agents.<name>.tiers]` (at most 24 chars, no newline; machine file only, never a `docket settings` key) — and this repo's **role defaults** (worker / review / captain, as agent·model·effort with the `worker.agent`-style keys that change them); `--json` keeps the old fields, adds `tiers`, and gains a `roles` object. `docket show <id>` prints `agent: A  model: M  effort: E` when the task has them. The panel's model dropdown shows the tier.
 - `docket replay <id>` re-runs a past task from its starting commit (a local pin branch `docket/replay/<id>-<n>`, ADR 0013) so you can compare agents and models on real past work; it never pushes and `accept` refuses it. `docket replays <id>` lists the original and its replays: agent·model·effort, state, round, open findings.
 - `docket captain --fresh` and the panel's Fresh button replace a captain whose chat grew too long: same brief and autopilot, an empty chat.
 - `accept` stops what still runs in a task's worktree (a dev server recreated its folders) and removes the folder when no file is left; a file keeps it, reported.
