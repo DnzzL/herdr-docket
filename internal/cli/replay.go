@@ -94,15 +94,16 @@ func (c *cmd) replay(ctx context.Context, args []string) error {
 	if err := a.PinBranch(ctx, dir, pin, sha); err != nil {
 		return fmt.Errorf("replay: pin %s at %s: %v", pin, sha, err)
 	}
-	// agent/model/effort from the flags, else the config's worker defaults
+	// agent/model/effort from the flags, else the config's worker defaults —
+	// but only what the agent's command can take: Argv refuses the rest
 	who := config.Role{Agent: *agent, Model: *model, Effort: *effort}
 	if who.Agent == "" {
 		who.Agent = cfg.Worker.Agent
 	}
-	if who.Model == "" {
+	if who.Model == "" && cfg.Takes(who.Agent, "{model}") {
 		who.Model = cfg.Worker.Model
 	}
-	if who.Effort == "" {
+	if who.Effort == "" && cfg.Takes(who.Agent, "{effort}") {
 		who.Effort = cfg.Worker.Effort
 	}
 	t := task.Task{

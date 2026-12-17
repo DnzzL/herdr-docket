@@ -324,7 +324,10 @@ func (a Act) StartWorker(ctx context.Context, t task.Task, note string) (task.Ta
 			who.Model = a.Cfg.Worker.Model
 		}
 	}
-	if who.Effort == "" {
+	// An inherited default the agent's command cannot take is the agent's
+	// own default, so don't pass it: Argv would (rightly) refuse it. A value
+	// stored on the task row is passed as-is and fails there, loudly.
+	if who.Effort == "" && a.Cfg.Takes(who.Agent, "{effort}") {
 		who.Effort = a.Cfg.Worker.Effort
 	}
 	brief := a.workerBrief(t)

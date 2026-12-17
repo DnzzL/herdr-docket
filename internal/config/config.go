@@ -317,11 +317,18 @@ func (c Config) validate() error {
 	return errors.Join(errs...)
 }
 
-// Argv is the command line that starts agent with model and effort.
+// Argv is the command line that starts agent with model and effort. A
+// non-empty model or effort the command cannot take (no {model}/{effort} in
+// it) is an error here, at the one choke point every caller goes through —
+// never silently dropped; an empty one means the agent's own default and
+// drops its argument and the flag before it.
 func (c Config) Argv(agent, model, effort string) ([]string, error) {
 	a, ok := c.Agents[agent]
 	if !ok || len(a.Command) == 0 {
 		return nil, fmt.Errorf("no [agents.%s] command in the config", agent)
+	}
+	if err := c.Unused(agent, model, effort); err != nil {
+		return nil, err
 	}
 	vals := map[string]string{"{model}": model, "{effort}": effort}
 	var out []string

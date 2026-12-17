@@ -7,6 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DnzzL/herdr-docket/internal/config"
+	"github.com/DnzzL/herdr-docket/internal/store"
+	dt "github.com/DnzzL/herdr-docket/internal/task"
 )
 
 func TestAddWithAgentModelAndEffort(t *testing.T) {
@@ -290,6 +294,101 @@ func TestRoleModelTheAgentCannotTakeIsRejected(t *testing.T) {
 	if _, errs, code := e.run(nil, "settings", "--repo", e.repo); code == 0 ||
 		!strings.Contains(errs, "takes no model flag") {
 		t.Fatalf("repo table vibe+model: exit %d, %q", code, errs)
+	}
+}
+
+// Argv is the one choke point every caller goes through (add, replay,
+// validate, and the act launch path): a supplied model/effort the agent's
+// command cannot take is an error there, whatever the caller. An empty one
+// drops its flag and means the agent's own default.
+func TestArgvRefusesWhatTheAgentCannotTake(t *testing.T) {
+	e := newEnv(t) // default agents: claude takes {model}/{effort}, vibe takes neither
+	cfg, err := config.Load(e.cfg, e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		agent, model, effort string
+		wantErr              []string // substrings the error must contain; nil: argv must be built
+		wantArgv             string
+	}{
+		{"claude", "", "", nil, "claude"},
+		{"claude", "foo", "", nil, "claude --model foo"},
+		{"claude", "", "high", nil, "claude --effort high"},
+		{"claude", "foo", "high", nil, "claude --model foo --effort high"},
+		{"vibe", "", "", nil, "vibe --trust --agent auto-approve"},
+		{"vibe", "foo", "", []string{"takes no model flag", `"foo"`}, ""},
+		{"vibe", "", "high", []string{"takes no effort flag", `"high"`}, ""},
+		{"vibe", "foo", "high", []string{"takes no model flag", "takes no effort flag"}, ""},
+		{"nope", "foo", "", []string{"no [agents.nope] command"}, ""},
+	} {
+		argv, err := cfg.Argv(tc.agent, tc.model, tc.effort)
+		if tc.wantErr == nil {
+			if err != nil || strings.Join(argv, " ") != tc.wantArgv {
+				t.Errorf("Argv(%s, %q, %q) = %q, %v; want %q", tc.agent, tc.model, tc.effort, strings.Join(argv, " "), err, tc.wantArgv)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("Argv(%s, %q, %q) = %q, nil; want an error", tc.agent, tc.model, tc.effort, strings.Join(argv, " "))
+			continue
+		}
+		for _, w := range tc.wantErr {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("Argv(%s, %q, %q) error %q lacks %q", tc.agent, tc.model, tc.effort, err, w)
+			}
+		}
+	}
+}
+
+// A task row stored before HD-9's add-check (main accepted
+// "add --agent vibe --model foo") still fails closed at spawn: the launch
+// path goes through Argv too, so the task fails with the clear message
+// instead of running on the agent's own model while show prints the other.
+func TestStoredRowWithUnusableModelFailsClosedAtLaunch(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	insert := func(agent, model, effort string) string {
+		e.t.Helper()
+		st, err := store.Open(e.t.Context(), e.db)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		defer st.Close() //nolint:errcheck
+		var id string
+		if err := st.Do(e.t.Context(), func(x *store.Tx) error {
+			tk, err := x.Add(dt.Prefix(filepath.Base(e.repo)), dt.Task{
+				Repo: e.repo, Title: "old row", State: dt.Todo, Start: dt.Manual,
+				Agent: agent, Model: model, Effort: effort,
+			})
+			id = tk.ID
+			return err
+		}); err != nil {
+			e.t.Fatal(err)
+		}
+		return id
+	}
+	bad := insert("vibe", "foo", "")
+	if _, errs, code := e.run(nil, "start", bad); code == 0 || !strings.Contains(errs, "agent vibe takes no model flag") {
+		t.Fatalf("start on the stored vibe+foo row: exit %d, %q", code, errs)
+	}
+	if tk := e.show(bad); tk.State != "failed" || !strings.Contains(tk.Status, "agent vibe takes no model flag") {
+		t.Fatalf("stored vibe+foo row: state %s status %q", tk.State, tk.Status)
+	}
+	if strings.Contains(e.hcLog(), "vibe --trust") {
+		t.Fatalf("the agent was spawned anyway:\n%s", e.hcLog())
+	}
+	// controls: what the agent can take launches, and so does no model at all
+	good, plain := insert("claude", "foo", "high"), insert("vibe", "", "")
+	e.ok(nil, "start", good)
+	e.ok(nil, "start", plain)
+	e.wantState(good, "running")
+	e.wantState(plain, "running")
+	log := e.hcLog()
+	for _, want := range []string{"claude --model foo --effort high", "vibe --trust --agent auto-approve"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("hc log lacks %q:\n%s", want, log)
+		}
 	}
 }
 

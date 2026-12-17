@@ -96,7 +96,10 @@ passed only where the agent's command has `{model}`. An agent without
 none: supplying one is an error, never a silent drop, and per-model vibe
 goes through one docket `[agents.<name>]` per vibe custom agent
 (`~/.vibe/agents/<name>.toml`, `--agent <name>`). Same for **effort** with
-`{effort}`.
+`{effort}`. The refusal lives in `Config.Argv` itself — the one choke
+point every caller goes through, spawn included — so even a task row stored
+before the rule fails closed at launch; only inherited defaults are
+dropped at the layer boundary, never a supplied value.
 _Avoid_: LLM, weights
 
 **Locale**:
