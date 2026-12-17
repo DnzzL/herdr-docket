@@ -53,7 +53,7 @@ func TestStopProcessesEndsOnlyThoseRunningInTheFolder(t *testing.T) {
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+		t.Cleanup(func() { c.Process.Kill() }) // ended()'s goroutine is the only Wait
 		return c
 	}
 	inside, deeper, outside := start(in), start(filepath.Join(in, "src")), start(out)
