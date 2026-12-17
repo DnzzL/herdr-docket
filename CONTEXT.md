@@ -84,10 +84,20 @@ task is never modified. `docket replays <id>` lists them side by side.
 _Avoid_: benchmark, re-run, clone
 
 **Tier**:
-A display-only label on one model (`[agents.<name>.tiers]`), like "premium"
-or "cheap": `docket agents` and the panel print it next to the model. It never
-picks a model — only a person does.
+A display-only label on one model, like "premium" or "cheap, $15/MTok": from
+`[agents.<name>.tiers]` when set by hand, else derived from the **Catalog**'s
+output price per MTok when the agent has a `provider` (under $1 cheap, under $10
+standard, else premium). `docket agents` and the panel print it next to the
+model. It never picks a model — only a person does.
 _Avoid_: price, cost class
+
+**Catalog**:
+The machine's cached copy of models.dev's `api.json` — `~/.local/share/docket/models.json`,
+fetched at most once per 24h (`docket models --refresh` forces) through the
+spawn choke point, offline: the cache of any age. `docket models` lists it; an
+agent's `provider` (`[agents.<name>]`) selects its provider in it. Display
+only: it never picks a model.
+_Avoid_: model list, registry
 
 **Model**:
 What a task (`add --model`) or a role (`worker.model`) names for its agent,

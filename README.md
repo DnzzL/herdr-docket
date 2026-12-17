@@ -97,14 +97,19 @@ docket replay FP-12 [--agent A] [--model M] [--effort E] [--start manual] [--tit
                                 # re-run FP-12 from its starting commit, on a local pin branch; never pushed, never merged
 docket replays FP-12 [--json]   # FP-12 and its replays: agent·model·effort, state, round, open findings, created
 docket agents [--repo DIR] [--json]
-                                # the agents, their models (with their tier, when one is set) and efforts,
+                                # the agents, their models (with their tier) and efforts, their provider,
                                 # then this repo's role defaults and the setting keys that change them:
-                                #   claude   models: opus (premium), sonnet, haiku (cheap), fable  effort: yes
-                                #   vibe     models:   effort: no
+                                #   claude   models: opus (premium, $25/MTok), sonnet, haiku, fable  effort: yes  provider: anthropic
+                                #   vibe     models:   effort: no  provider: mistral
                                 #   roles for /home/thomas/Projects/portal:
                                 #     worker   claude·sonnet·medium  (worker.agent, worker.model, worker.effort)
                                 #     review   claude·opus·high     (review.agent, review.model, review.effort)
                                 #     captain  claude·sonnet·low    (captain.agent, captain.model, captain.effort)
+docket models [--provider P | --agent A] [--json] [--refresh]
+                                # the cached models.dev catalog (see "Model catalog" below): per provider,
+                                # each model's id, name, context window, input/output price per MTok and
+                                # reasoning options; with --agent A, the models in its `models` list are
+                                # marked with *
 ```
 
 A task added with `--after` is not started (`auto` and `next` included) until
@@ -290,6 +295,51 @@ agent·model·effort, state, round, open-findings count, created. `ls` marks a
 replay ("replay of FP-12"), and `show` prints its `bench_of` and its
 agent/model/effort line.
 
+## Model catalog (models.dev)
+
+Choosing a model can be evidence-based instead of a hand-maintained list:
+[models.dev](https://models.dev) publishes one catalog (`api.json`, 330+
+providers) with each model's context window, input/output price per MTok and
+reasoning options. docket caches it once and reads the cache — it never needs
+the network at runtime:
+
+```bash
+docket models --refresh                # fetch https://models.dev/api.json into the cache, once
+docket models                         # the providers of your configured agents, their models
+docket models --provider mistral      # one provider
+docket models --agent vibe            # vibe's provider; models in [agents.vibe] models are marked *
+docket models --agent vibe --json     # the same as data
+```
+
+- **Cache**: `$XDG_DATA_HOME/docket/models.json` (`~/.local/share/docket/models.json`
+  by default), next to `tasks.db`, holding `fetched_at`, the source URL and the
+  api.json. A cache younger than **24h** is read as is; older (or missing), a
+  read fetches once — `curl` through the same spawn choke point as every
+  subprocess (LC_ALL=C), with a 30s timeout — and saves it. `DOCKET_MODELS_URL`
+  overrides the source URL.
+- **Offline**: a failed fetch falls back to the cache of any age (a note on
+  stderr, exit 0); with no cache at all the command says "no cache yet" and
+  exits non-zero. `--refresh` always fetches and exits non-zero when the
+  fetch fails (it still lists the cache, when there is one).
+- **`provider` per agent**: `[agents.<name>] provider = "mistral"` (a models.dev
+  provider id) makes `docket models --agent <name>` list that provider and
+  `docket agents` label the agent's models from its prices. Agents without a
+  provider are skipped. The defaults set it where the vendor is fixed:
+  `claude` → `anthropic`, `codex` → `openai`, `vibe` → `mistral`; `pi` is
+  multi-provider, set it yourself. The key is machine-file only, like
+  `[agents.*]` itself.
+- **Tiers from price**: `docket agents` (and the panel, through `--json`)
+  labels each of the agent's models with a tier derived from the catalog's
+  **output price per MTok**: under **$1** → `cheap`, under **$10** → `standard`,
+  else `premium`, shown with its price, like `opus (premium, $25/MTok)`. A
+  hand-set `[agents.<name>.tiers]` entry still wins. An agent model entry
+  matches a catalog id exactly, or as a dash-separated segment of it ("opus"
+  matches "claude-opus-5-5"); when several match, the lexicographically
+  greatest id wins, so "-latest" and the newest version beat older ones.
+- **Display only**: a tier (hand-set or derived) never picks a model — only a
+  person does. `docket agents` reads the cache but never fetches; without a
+  cache its output is unchanged.
+
 ## Autopilot
 
 ```bash
@@ -376,7 +426,8 @@ docket settings unset review.rounds
 Values set this way are kept in docket's database and override the config
 file. From weakest to strongest: default, file, everywhere, the file's
 `[repos."…"]` table, then this repo. A value is checked like the file before it
-is kept. Agent commands and model tiers (`[agents.*]`, `[agents.*.tiers]`) and `notify` stay in the file only.
+is kept. Agent commands, providers and model tiers (`[agents.*]`,
+`[agents.*.provider]`, `[agents.*.tiers]`) and `notify` stay in the file only.
 
 ## Config: `~/.config/docket/config.toml`
 
@@ -430,19 +481,27 @@ every = "60m"
 #   docket add "x" --agent vibe --model foo
 # fails with "agent vibe takes no model flag; its model is its own default
 # (vibe: the active_model of its ~/.vibe config)". `models` are the panel's choices.
+# `provider` is the models.dev provider id: `docket models --agent <name>` lists
+# its catalog and `docket agents` derives the models' tiers from its prices
+# (see "Model catalog"); without it the agent is skipped by the catalog.
 [agents.claude]
 command = ["claude", "--model", "{model}", "--effort", "{effort}"]
 models = ["opus", "sonnet", "haiku", "fable"]
+provider = "anthropic"             # optional, machine file only
 [agents.claude.tiers]             # optional, display only: `docket agents` and the panel print
 opus = "premium"                   # "opus (premium)". At most 24 chars, no newline — invalid values
-haiku = "cheap"                    # are rejected at load. A tier never picks a model; only you do.
+haiku = "cheap"                    # are rejected at load. A hand-set tier wins over the price-derived
+                                   # one; a tier never picks a model; only you do.
                                    # Machine file only, like [agents.*] itself.
 [agents.pi]
 command = ["pi", "--model", "{model}", "--thinking", "{effort}"]
+# provider = "…"                  # pi is multi-provider: set the one you use
 [agents.codex]
 command = ["codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"]
+provider = "openai"
 [agents.vibe]                      # Mistral Vibe: its model is its own config's active_model
 command = ["vibe", "--trust", "--agent", "auto-approve"]
+provider = "mistral"
 # Per-model vibe: the vibe CLI has no --model flag, so one vibe custom agent
 # (~/.vibe/agents/<name>.toml, each with its own model) maps to one docket
 # agent, picked with --agent <name>:
