@@ -490,8 +490,9 @@ moves the core's state too.
 - Clicks in the panels are not covered by tests. Their rendering was checked
   by hand, and every button calls a `docket` command that is tested. The
   layout's Automations tab was not opened.
-- Neither a real AI reviewer, a real GitHub pull request nor a real autopilot
-  wake has run yet. Each was checked against a fake `hc` and `gh`.
+- A real GitHub pull request (`pr = true`) has not run yet; that path was
+  checked against a fake `gh`. Real AI reviewers and real autopilot wakes
+  have run (tasks HD-1..HD-7, 2026-12-17).
 - `scripts/panel-shot.sh` fixtures are `todo` and `cancelled` tasks plus one `todo`
   replay from an automation (carrying source, bench_of and agent/model, so its
   badges show — but only in shim mode `fixture`, the after run of a pair; a
