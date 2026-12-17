@@ -89,6 +89,16 @@ or "cheap": `docket agents` and the panel print it next to the model. It never
 picks a model — only a person does.
 _Avoid_: price, cost class
 
+**Model**:
+What a task (`add --model`) or a role (`worker.model`) names for its agent,
+passed only where the agent's command has `{model}`. An agent without
+`{model}` — vibe, whose model is its own `~/.vibe` `active_model` — takes
+none: supplying one is an error, never a silent drop, and per-model vibe
+goes through one docket `[agents.<name>]` per vibe custom agent
+(`~/.vibe/agents/<name>.toml`, `--agent <name>`). Same for **effort** with
+`{effort}`.
+_Avoid_: LLM, weights
+
 **Locale**:
 Every subprocess docket spawns runs under `LC_ALL=C` (ADR 0012), whatever the
 machine's locale: output docket matches on or parses (git/gh errors,

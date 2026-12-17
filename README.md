@@ -77,6 +77,10 @@ question.
 docket add "Cache the portal lists" --prompt "5 min TTL, with a test" --start auto
 docket add "Use it in the portal" --start auto --after FP-12,FP-13   # starts once both are done
 docket add "Portal API" --base feat/portal   # branch from, rebase on and accept into feat/portal (must exist)
+docket add "Big refactor" --agent vibe-opus    # any [agents.<name>]; --model/--effort only for agents
+                                # whose command has {model}/{effort} — others refuse them loudly
+                                # (vibe's model is its own active_model; per-model vibe: one
+                                # [agents.vibe-<name>] per ~/.vibe/agents/<name>.toml, see Config)
 docket ls                       # this repo's tasks, under a "repo DIR" line (--all: every repo)
                                 # outside git, with no tasks there: "no repo here: use --repo DIR or --all"
                                 # "[needs you: accept|closed|newer|failed|idle|reply]" ends a line that waits on you
@@ -388,7 +392,9 @@ merge = "ask"                      # ask | checks (needs pr) | auto
 [worker]                           # the right model for the job keeps costs down
 agent = "claude"
 model = "sonnet"                   # empty: the agent's own default. Setting an agent
-                                   # without a model also means the agent's own default
+                                   # without a model also means the agent's own default.
+                                   # A model or effort the agent's command has no
+                                   # {model}/{effort} for is rejected, not dropped
 effort = "medium"                  # low | medium | high | xhigh | max, for agents with {effort}
 
 [task]                             # added to every worker's brief
@@ -419,8 +425,11 @@ every = "60m"
 # rules = """…"""                  # what the captain keeps to on every wake
 
 # Any harness: its interactive command, the brief appended last. An empty
-# {model} or {effort} drops its argument and the flag before it. `models` are
-# the panel's choices.
+# {model} or {effort} drops its argument and the flag before it; a non-empty
+# one on an agent without the placeholder is refused, never silently dropped:
+#   docket add "x" --agent vibe --model foo
+# fails with "agent vibe takes no model flag; its model is its own default
+# (vibe: the active_model of its ~/.vibe config)". `models` are the panel's choices.
 [agents.claude]
 command = ["claude", "--model", "{model}", "--effort", "{effort}"]
 models = ["opus", "sonnet", "haiku", "fable"]
@@ -434,6 +443,11 @@ command = ["pi", "--model", "{model}", "--thinking", "{effort}"]
 command = ["codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"]
 [agents.vibe]                      # Mistral Vibe: its model is its own config's active_model
 command = ["vibe", "--trust", "--agent", "auto-approve"]
+# Per-model vibe: the vibe CLI has no --model flag, so one vibe custom agent
+# (~/.vibe/agents/<name>.toml, each with its own model) maps to one docket
+# agent, picked with --agent <name>:
+# [agents.vibe-opus]               # ~/.vibe/agents/opus.toml sets model = "opus-4-5"
+# command = ["vibe", "--trust", "--agent", "opus"]
 
 [notify]                           # $DOCKET_TITLE and $DOCKET_MSG are set
 command = '''osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")' '''
