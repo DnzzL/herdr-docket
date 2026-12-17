@@ -250,6 +250,16 @@ func TestWorkerIsAskedForScreenshotsOffProduction(t *testing.T) {
 	}
 }
 
+func TestWorkerBriefSaysShapeListsEveryTouchedFile(t *testing.T) {
+	e := newEnv(t)
+	e.add("x", "--start", "auto")
+	for _, want := range []string{"shape.md lists EVERY file the change touches, not a representative subset", "reconcile it against git diff before ready", "the reviewer checks shape against the diff"} {
+		if !strings.Contains(e.hcLog(), want) {
+			t.Errorf("brief lacks %q", want)
+		}
+	}
+}
+
 func TestReviewRulesReachEveryReviewer(t *testing.T) {
 	e := newEnv(t)
 	e.ok(nil, "settings", "set", "review.rules", "Check every UI change has before and after screenshots.", "--everywhere")

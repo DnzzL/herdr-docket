@@ -4,7 +4,12 @@
 # its spaces and ~/.local/share/docket are never touched. A second window opens
 # on screen for a few seconds.
 #   scripts/panel-shot.sh [out.png] [--live]
+#   scripts/panel-shot.sh before.png after.png   # a before/after pair: the before run uses the
+#                                                 # pristine binary (PS_SHIM=none), the after run the
+#                                                 # fixture shim (PS_SHIM=fixture); each run prints its mode
 #   --live: panel reads a COPY of your task list (default: fixture tasks)
+#   PS_SHIM=fixture|none: inject source/bench_of into `ls --json` (default fixture; --live is always
+#     none), so a pair never shows a visual change the before run faked.
 #   PS_STATE=on|all|nofolder|fail|proof|prefs: autopilot on / scope All / space without folder / docket failing /
 #     a ready task open, its shape and its proof with an image / the settings screen, worker model dropdown open
 #   The fixture "replay from an automation" task carries source and bench_of (a DOCKET_BIN
@@ -13,8 +18,15 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 # portable in-place edit: GNU sed takes -i alone, BSD wants -i ''
 sedi() { if sed --version >/dev/null 2>&1; then sed -i "$@"; else sed -i '' "$@"; fi; }
-out=.docket/panel.png; live=0
-for a in "$@"; do case $a in --live) live=1 ;; *) out=$a ;; esac; done
+out=.docket/panel.png; live=0; first=""; second=""
+for a in "$@"; do case $a in --live) live=1 ;; --*) ;; *) if [ -z "$first" ]; then first=$a; else second=$a; fi ;; esac; done
+if [ -n "$second" ]; then # two outputs = a before/after pair: before pristine, after with the shim
+	echo "panel-shot: pair mode: before=$first shim=none, after=$second shim=fixture"
+	PS_SHIM=none sh "$0" "$first" ${live:+--live}
+	PS_SHIM=fixture sh "$0" "$second" ${live:+--live}
+	exit 0
+fi
+if [ -n "$first" ]; then out=$first; fi
 case $out in /*) ;; *) out=$PWD/$out ;; esac
 mkdir -p "$(dirname "$out")"
 
@@ -64,7 +76,9 @@ git -C "$repo" init -q -b main
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 
 export DOCKET_DB=$T/tasks.db DOCKET_CONFIG=$T/config.toml
-if [ "$live" = 1 ]; then
+shim=${PS_SHIM:-fixture}
+if [ "$live" = 1 ]; then # --live reads a copy of the real list: never injected
+	shim=none
 	src=${DOCKET_LIVE_DB:-$HOME/.local/share/docket/tasks.db}
 	sqlite3 "file:$src?mode=ro" ".backup '$DOCKET_DB'"
 else
@@ -78,6 +92,8 @@ else
 	# The replay fixture carries source and bench_of (the CLI writes bench_of on a real
 	# replay, but fixtures are plain adds): a thin shim on DOCKET_BIN adds them to
 	# `ls --json` (and gives the agents tiers), so the panel's badges and tier labels render.
+	# Exported only in shim mode fixture (default; the after run of a pair): a before run
+	# (PS_SHIM=none) keeps the pristine binary, so the pair can actually differ.
 	cat > "$T/bin/docket-shot" <<EOF
 #!/bin/sh
 real="$T/bin/docket"
@@ -106,8 +122,12 @@ fi
 exec "\$real" "\$@"
 EOF
 	chmod +x "$T/bin/docket-shot"
-	export DOCKET_BIN=$T/bin/docket-shot
+	if [ "$shim" = fixture ]; then export DOCKET_BIN=$T/bin/docket-shot; fi # none: the pristine binary
 fi
+case $shim in
+	fixture) echo "panel-shot: shim mode fixture: DOCKET_BIN=$DOCKET_BIN injects source/bench_of into ls --json, shot $out" ;;
+	none) echo "panel-shot: shim mode none: DOCKET_BIN=$DOCKET_BIN is the pristine binary, shot $out" ;;
+esac
 
 if [ "${PS_STATE:-}" = proof ]; then # a ready task whose proof.md shows a screenshot by relative path
 	mkdir "$T/proof"
