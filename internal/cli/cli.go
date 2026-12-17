@@ -61,7 +61,7 @@ const usage = `docket - tasks worked by coding agents in herdr
   autopilot [on|off] [--repo DIR] [--space ID] [--every 60m] [--direction "…"] [--json]
   autopilot note "<progress>"                          (captain)
   settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
-  agents [--json]                                      the agents, their models and efforts
+  agents [--repo DIR] [--json]                        the agents, their models (and tiers), efforts, and this repo's role defaults
   automations [--repo DIR] [--json]                    the [automations] feeds of the config file, and the tasks each created
   events [--repo DIR] [--follow] [--only STATE[,STATE]]  one line per transition; --follow: only new ones, until stopped;
                                                        --only: just those targets (queued running review ready done failed cancelled idle pr-merged pr-newer pr-closed automation)
@@ -215,7 +215,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	case "settings":
 		return c.settings(ctx, rest)
 	case "agents":
-		return c.agents(rest)
+		return c.agents(ctx, rest)
 	case "automations":
 		return c.automations(ctx, rest)
 	case "notify":
@@ -1175,12 +1175,21 @@ func (c *cmd) show(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(c.out, text)
 	}
-	kvs := [][2]string{{"source", t.Source}, {"bench_of", t.BenchOf}}
-	if t.Agent != "" || t.Model != "" || t.Effort != "" {
-		kvs = append(kvs, [2]string{"agent", who(t)})
+	for _, kv := range [][2]string{{"source", t.Source}, {"bench_of", t.BenchOf}} {
+		if kv[1] != "" {
+			fmt.Fprintf(c.out, "%s: %s\n", kv[0], kv[1])
+		}
 	}
-	kvs = append(kvs, [2]string{"status", t.Status}, [2]string{"proof", t.Proof}, [2]string{"prompt", t.Prompt})
-	for _, kv := range kvs {
+	if t.Agent != "" || t.Model != "" || t.Effort != "" {
+		var parts []string
+		for _, kv := range [][2]string{{"agent", t.Agent}, {"model", t.Model}, {"effort", t.Effort}} {
+			if kv[1] != "" {
+				parts = append(parts, kv[0]+": "+kv[1])
+			}
+		}
+		fmt.Fprintln(c.out, strings.Join(parts, "  "))
+	}
+	for _, kv := range [][2]string{{"status", t.Status}, {"proof", t.Proof}, {"prompt", t.Prompt}} {
 		if kv[1] != "" {
 			fmt.Fprintf(c.out, "%s: %s\n", kv[0], kv[1])
 		}
@@ -1267,19 +1276,37 @@ func (c *cmd) ls(ctx context.Context, args []string) error {
 	return nil
 }
 
-// agents lists the configured agents, the models the panel offers for each,
-// and whether each takes a reasoning effort.
-func (c *cmd) agents(args []string) error {
+// agents lists the configured agents, the models the panel offers for each
+// (with their tier when one is configured), whether each takes a reasoning
+// effort, and the role defaults of the repo (--repo DIR, else here).
+func (c *cmd) agents(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("agents", flag.ContinueOnError)
+	repo := fs.String("repo", "", "")
 	asJSON := fs.Bool("json", false, "")
-	if _, err := parse(fs, args, 0, "only --json"); err != nil {
+	if _, err := parse(fs, args, 0, "only --repo DIR and --json"); err != nil {
+		return err
+	}
+	dir, err := repoDir(*repo)
+	if err != nil {
+		return err
+	}
+	dir = act.RepoRoot(ctx, dir)
+	cfg, err := c.cfg.For(dir)
+	if err != nil {
 		return err
 	}
 	type agentView struct {
-		Name    string   `json:"name"`
-		Models  []string `json:"models"`
-		Model   bool     `json:"model"` // takes a model
-		Efforts []string `json:"efforts"`
+		Name    string            `json:"name"`
+		Models  []string          `json:"models"`
+		Model   bool              `json:"model"` // takes a model
+		Efforts []string          `json:"efforts"`
+		Tiers   map[string]string `json:"tiers,omitempty"` // model -> display-only label
+	}
+	type roleView struct {
+		Agent  string            `json:"agent"`
+		Model  string            `json:"model"`
+		Effort string            `json:"effort"`
+		Keys   map[string]string `json:"keys"` // field -> the setting key that changes it
 	}
 	names := make([]string, 0, len(c.cfg.Agents))
 	for n := range c.cfg.Agents {
@@ -1288,7 +1315,7 @@ func (c *cmd) agents(args []string) error {
 	slices.Sort(names)
 	views := []agentView{}
 	for _, n := range names {
-		v := agentView{Name: n, Models: c.cfg.Agents[n].Models, Model: c.cfg.Takes(n, "{model}"), Efforts: []string{}}
+		v := agentView{Name: n, Models: c.cfg.Agents[n].Models, Model: c.cfg.Takes(n, "{model}"), Efforts: []string{}, Tiers: c.cfg.Agents[n].Tiers}
 		if v.Models == nil {
 			v.Models = []string{}
 		}
@@ -1297,11 +1324,44 @@ func (c *cmd) agents(args []string) error {
 		}
 		views = append(views, v)
 	}
+	roles := []struct {
+		name                 string
+		agent, model, effort string
+	}{
+		{"worker", cfg.Worker.Agent, cfg.Worker.Model, cfg.Worker.Effort},
+		{"review", cfg.Review.Agent, cfg.Review.Model, cfg.Review.Effort},
+		{"captain", cfg.Captain.Agent, cfg.Captain.Model, cfg.Captain.Effort},
+	}
+	roleViews := map[string]roleView{}
+	for _, r := range roles {
+		roleViews[r.name] = roleView{Agent: r.agent, Model: r.model, Effort: r.effort,
+			Keys: map[string]string{"agent": r.name + ".agent", "model": r.name + ".model", "effort": r.name + ".effort"}}
+	}
 	if *asJSON {
-		return json.NewEncoder(c.out).Encode(views)
+		return json.NewEncoder(c.out).Encode(struct {
+			Agents []agentView         `json:"agents"`
+			Roles  map[string]roleView `json:"roles"`
+		}{views, roleViews})
 	}
 	for _, v := range views {
-		fmt.Fprintf(c.out, "%-8s models: %s  effort: %v\n", v.Name, strings.Join(v.Models, ", "), len(v.Efforts) > 0)
+		labeled := make([]string, len(v.Models))
+		for i, m := range v.Models {
+			if t := v.Tiers[m]; t != "" {
+				labeled[i] = m + " (" + t + ")"
+			} else {
+				labeled[i] = m
+			}
+		}
+		effort := "no"
+		if len(v.Efforts) > 0 {
+			effort = "yes"
+		}
+		fmt.Fprintf(c.out, "%-8s models: %s  effort: %s\n", v.Name, strings.Join(labeled, ", "), effort)
+	}
+	fmt.Fprintf(c.out, "roles for %s:\n", dir)
+	for _, r := range roles {
+		fmt.Fprintf(c.out, "  %-8s %s  (%s.agent, %s.model, %s.effort)\n",
+			r.name, strings.Join([]string{r.agent, r.model, r.effort}, "·"), r.name, r.name, r.name)
 	}
 	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
 )
@@ -104,8 +105,9 @@ type Review struct {
 // in Command are the task's; an empty one drops its argument and the flag
 // before it. The brief is appended as the last argument.
 type Agent struct {
-	Command []string `toml:"command"`
-	Models  []string `toml:"models"` // offered in the panel; any other still works
+	Command []string          `toml:"command"`
+	Models  []string          `toml:"models"` // offered in the panel; any other still works
+	Tiers   map[string]string `toml:"tiers"`  // display-only label per model, like "premium": shown by docket agents and the panel, never used to pick a model
 }
 
 // Efforts are the reasoning levels an agent with "{effort}" accepts.
@@ -263,6 +265,17 @@ func (c Config) validate() error {
 	for _, a := range []string{c.Worker.Agent, c.Review.Agent, c.Captain.Agent} {
 		if len(c.Agents[a].Command) == 0 {
 			errs = append(errs, fmt.Errorf("agent %q has no [agents.%s] command", a, a))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
+		for _, model := range slices.Sorted(maps.Keys(c.Agents[name].Tiers)) {
+			tier := c.Agents[name].Tiers[model]
+			switch {
+			case strings.ContainsAny(tier, "\n\r"):
+				errs = append(errs, fmt.Errorf("agents.%s.tiers.%s: a tier holds no newline, not %q", name, model, tier))
+			case utf8.RuneCountInString(tier) > 24:
+				errs = append(errs, fmt.Errorf("agents.%s.tiers.%s: a tier is at most 24 characters, not %d", name, model, utf8.RuneCountInString(tier)))
+			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Automations)) {

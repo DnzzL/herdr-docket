@@ -258,7 +258,7 @@ func TestReplayOfANeverStartedTaskPinsTheBaseTipNow(t *testing.T) {
 	}
 }
 
-// ls marks a replay; show prints its bench_of and its agent·model·effort.
+// ls marks a replay; show prints its bench_of and its agent/model/effort line.
 func TestLsMarksAReplayAndShowPrintsBenchOfAndAgent(t *testing.T) {
 	e := newEnv(t)
 	e.gitRepo()
@@ -271,7 +271,7 @@ func TestLsMarksAReplayAndShowPrintsBenchOfAndAgent(t *testing.T) {
 		t.Fatalf("ls must mark the replay:\n%s", out)
 	}
 	show := e.ok(nil, "show", rep)
-	if !strings.Contains(show, "bench_of: "+id+"\n") || !strings.Contains(show, "agent: codex·o3·high\n") {
+	if !strings.Contains(show, "bench_of: "+id+"\n") || !strings.Contains(show, "agent: codex  model: o3  effort: high\n") {
 		t.Fatalf("show must print bench_of and the agent line:\n%s", show)
 	}
 	var tk task
