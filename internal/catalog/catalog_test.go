@@ -48,8 +48,8 @@ func TestParseFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cat) != 2 {
-		t.Fatalf("providers: %d, want 2", len(cat))
+	if len(cat) != 3 {
+		t.Fatalf("providers: %d, want 3", len(cat))
 	}
 	m := cat["mistral"]
 	if m.Name != "Mistral" || len(m.Models) != 5 {
@@ -229,7 +229,7 @@ func TestCacheRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.FetchedAt.Equal(c.FetchedAt) || got.Source != c.Source || len(got.Catalog) != 2 {
+	if !got.FetchedAt.Equal(c.FetchedAt) || got.Source != c.Source || len(got.Catalog) != 3 {
 		t.Fatalf("round trip: %+v", got)
 	}
 	if !got.Fresh(time.Date(2026, 12, 18, 17, 59, 0, 0, time.UTC)) {

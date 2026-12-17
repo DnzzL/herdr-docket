@@ -106,10 +106,14 @@ type Review struct {
 // before it. A non-empty model or effort on an agent without the placeholder
 // is refused (Unused), never silently dropped. The brief is appended last.
 type Agent struct {
-	Command []string          `toml:"command"`
-	Models  []string          `toml:"models"` // offered in the panel; any other still works
-	Tiers   map[string]string `toml:"tiers"`  // display-only label per model, like "premium": shown by docket agents and the panel, never used to pick a model
+	Command  []string          `toml:"command"`
+	Models   []string          `toml:"models"`   // offered in the panel; any other still works
+	Tiers    map[string]string `toml:"tiers"`    // display-only label per model, like "premium": shown by docket agents and the panel, never used to pick a model
+	Provider string            `toml:"provider"` // models.dev provider id (e.g. "mistral"): docket models lists its catalog, docket agents derives tiers from its prices; empty: the agent is skipped by the catalog
 }
+
+// providerRe is the charset of a models.dev provider id.
+var providerRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
 
 // Efforts are the reasoning levels an agent with "{effort}" accepts.
 var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
@@ -145,10 +149,10 @@ func Default() Config {
 		Autopilot:  Autopilot{Every: "60m", Rules: Rules},
 		Review:     Review{On: true, Rounds: 5, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high"},
 		Agents: map[string]Agent{
-			"claude": {Command: []string{"claude", "--model", "{model}", "--effort", "{effort}"}, Models: []string{"opus", "sonnet", "haiku", "fable"}},
-			"pi":     {Command: []string{"pi", "--model", "{model}", "--thinking", "{effort}"}},
-			"codex":  {Command: []string{"codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"}},
-			"vibe":   {Command: []string{"vibe", "--trust", "--agent", "auto-approve"}}, // no {model}/{effort}: its model is vibe's own active_model; per model: one [agents.vibe-<name>] with --agent vibe-<name>
+			"claude": {Command: []string{"claude", "--model", "{model}", "--effort", "{effort}"}, Models: []string{"opus", "sonnet", "haiku", "fable"}, Provider: "anthropic"},
+			"pi":     {Command: []string{"pi", "--model", "{model}", "--thinking", "{effort}"}}, // multi-provider CLI: no default provider, set [agents.pi] provider yourself
+			"codex":  {Command: []string{"codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"}, Provider: "openai"},
+			"vibe":   {Command: []string{"vibe", "--trust", "--agent", "auto-approve"}, Provider: "mistral"}, // no {model}/{effort}: its model is vibe's own active_model; per model: one [agents.vibe-<name>] with --agent vibe-<name>
 		},
 		Notify: Notify{Command: `osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")'`},
 	}
@@ -280,6 +284,9 @@ func (c Config) validate() error {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
+		if p := c.Agents[name].Provider; p != "" && !providerRe.MatchString(p) {
+			errs = append(errs, fmt.Errorf("agents.%s.provider: %q is not a models.dev provider id (lowercase, starting with a letter or digit, then lowercase letters, digits, _, . or -)", name, p))
+		}
 		for _, model := range slices.Sorted(maps.Keys(c.Agents[name].Tiers)) {
 			tier := c.Agents[name].Tiers[model]
 			switch {

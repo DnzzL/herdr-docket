@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/DnzzL/herdr-docket/internal/act"
+	"github.com/DnzzL/herdr-docket/internal/catalog"
 	"github.com/DnzzL/herdr-docket/internal/config"
 	"github.com/DnzzL/herdr-docket/internal/store"
 	"github.com/DnzzL/herdr-docket/internal/task"
@@ -61,7 +62,10 @@ const usage = `docket - tasks worked by coding agents in herdr
   autopilot [on|off] [--repo DIR] [--space ID] [--every 60m] [--direction "…"] [--json]
   autopilot note "<progress>"                          (captain)
   settings [set <key> <value> | unset <key>] [--repo DIR | --everywhere] [--json]
-  agents [--repo DIR] [--json]                        the agents, their models (and tiers), efforts, and this repo's role defaults
+  agents [--repo DIR] [--json]                        the agents, their models (and tiers), efforts, provider, and this repo's role defaults
+  models [--provider P | --agent A] [--json] [--refresh]
+                                                       the cached models.dev catalog: models with context, $/MTok prices, reasoning;
+                                                       --refresh fetches it (cache <data dir>/models.json, 24h TTL, offline: the cache)
   automations [--repo DIR] [--json]                    the [automations] feeds of the config file, and the tasks each created
   events [--repo DIR] [--follow] [--only STATE[,STATE]]  one line per transition; --follow: only new ones, until stopped;
                                                        --only: just those targets (queued running review ready done failed cancelled idle pr-merged pr-newer pr-closed automation)
@@ -216,6 +220,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return c.settings(ctx, rest)
 	case "agents":
 		return c.agents(ctx, rest)
+	case "models":
+		return c.models(ctx, rest)
 	case "automations":
 		return c.automations(ctx, rest)
 	case "notify":
@@ -1303,11 +1309,12 @@ func (c *cmd) agents(ctx context.Context, args []string) error {
 		return err
 	}
 	type agentView struct {
-		Name    string            `json:"name"`
-		Models  []string          `json:"models"`
-		Model   bool              `json:"model"` // takes a model
-		Efforts []string          `json:"efforts"`
-		Tiers   map[string]string `json:"tiers,omitempty"` // model -> display-only label
+		Name     string            `json:"name"`
+		Models   []string          `json:"models"`
+		Model    bool              `json:"model"` // takes a model
+		Efforts  []string          `json:"efforts"`
+		Tiers    map[string]string `json:"tiers,omitempty"`    // model -> display-only label
+		Provider string            `json:"provider,omitempty"` // models.dev provider id, for the catalog
 	}
 	type roleView struct {
 		Agent  string            `json:"agent"`
@@ -1320,14 +1327,36 @@ func (c *cmd) agents(ctx context.Context, args []string) error {
 		names = append(names, n)
 	}
 	slices.Sort(names)
+	// the cached catalog, when there is one: agents with a provider get a
+	// price-derived tier per model. Read-only — docket agents never fetches,
+	// and with no cache (or a corrupt one) the output is unchanged.
+	cat, _ := catalog.LoadFile(catalog.CachePath(c.data))
 	views := []agentView{}
 	for _, n := range names {
-		v := agentView{Name: n, Models: c.cfg.Agents[n].Models, Model: c.cfg.Takes(n, "{model}"), Efforts: []string{}, Tiers: c.cfg.Agents[n].Tiers}
+		a := c.cfg.Agents[n]
+		v := agentView{Name: n, Models: a.Models, Model: c.cfg.Takes(n, "{model}"), Efforts: []string{}, Provider: a.Provider, Tiers: map[string]string{}}
 		if v.Models == nil {
 			v.Models = []string{}
 		}
 		if c.cfg.Takes(n, "{effort}") {
 			v.Efforts = config.Efforts
+		}
+		if a.Provider != "" && cat != nil {
+			if p, ok := cat.Catalog[a.Provider]; ok {
+				for _, m := range a.Models {
+					if mm := p.Match(m); mm != nil {
+						if label := catalog.TierLabel(*mm); label != "" {
+							v.Tiers[m] = label // derived, display only
+						}
+					}
+				}
+			}
+		}
+		for m, t := range a.Tiers { // a hand-set tier wins over the derived one
+			v.Tiers[m] = t
+		}
+		if len(v.Tiers) == 0 {
+			v.Tiers = nil
 		}
 		views = append(views, v)
 	}
@@ -1363,7 +1392,11 @@ func (c *cmd) agents(ctx context.Context, args []string) error {
 		if len(v.Efforts) > 0 {
 			effort = "yes"
 		}
-		fmt.Fprintf(c.out, "%-8s models: %s  effort: %s\n", v.Name, strings.Join(labeled, ", "), effort)
+		line := fmt.Sprintf("%-8s models: %s  effort: %s", v.Name, strings.Join(labeled, ", "), effort)
+		if v.Provider != "" {
+			line += "  provider: " + v.Provider
+		}
+		fmt.Fprintln(c.out, line)
 	}
 	fmt.Fprintf(c.out, "roles for %s:\n", dir)
 	for _, r := range roles {
