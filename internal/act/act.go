@@ -34,7 +34,11 @@ func run(ctx context.Context, dir string, name string, args ...string) (string, 
 	cmd.Dir = dir
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	// git and gh translate their errors; some are matched on (e.g. "checked out")
+	// git and gh translate their errors, and some are matched on (e.g.
+	// "checked out"): run() carries every subprocess output docket matches
+	// on text, so pin the child locale here. The other exec sites (lsof,
+	// hc get --json, the accept check, notify, the hc exec proxy) parse
+	// fixed formats or pass output through, so they stay out of scope.
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(errb.String())

@@ -86,7 +86,7 @@ func checkedOutRepo(t *testing.T) (repo, tip string) {
 	return repo, strings.TrimSpace(string(b))
 }
 
-// Under a French parent locale, git translates the very error act.go:631
+// Under a French parent locale, git translates the very error act.go:637
 // matches on; run() must keep it English.
 func TestRunGitErrorStaysEnglishUnderFrParent(t *testing.T) {
 	if !frInstalled(t) {
@@ -100,7 +100,7 @@ func TestRunGitErrorStaysEnglishUnderFrParent(t *testing.T) {
 	}
 }
 
-// The act.go:631 path itself: fastForward must name the other worktree even
+// The act.go:637 path itself: fastForward must name the other worktree even
 // when the parent runs a French locale.
 func TestFastForwardCheckedOutUnderFrParent(t *testing.T) {
 	if !frInstalled(t) {
@@ -114,7 +114,7 @@ func TestFastForwardCheckedOutUnderFrParent(t *testing.T) {
 	}
 }
 
-// The act.go:334 path itself: Checks must read gh's "no checks reported" as
+// The act.go:340 path itself: Checks must read gh's "no checks reported" as
 // "pass" even when the parent runs a French locale. The fake gh translates
 // its error the way real gh does.
 func TestChecksNoChecksReportedUnderFrParent(t *testing.T) {
