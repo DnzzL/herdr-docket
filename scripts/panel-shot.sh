@@ -11,9 +11,15 @@
 #   PS_SHIM=fixture|none: inject source/bench_of into `ls --json` (default fixture; --live is always
 #     none), so a pair never shows a visual change the before run faked.
 #   PS_STATE=on|all|nofolder|fail|proof|prefs: autopilot on / scope All / space without folder / docket failing /
-#     a ready task open, its shape and its proof with an image / the settings screen, worker model dropdown open
+#     a ready task open, its shape and its proof with an image / the settings screen, the worker's model
+#     dropdown open and its Models disclosure open (the catalog read from the seeded cache in fixture mode)
 #   The fixture "replay from an automation" task carries source and bench_of (a DOCKET_BIN
 #   shim adds them to `ls --json`: fixtures are plain adds, never a real `docket replay`), so its badges render.
+#   In fixture mode the shim also gives claude a provider and price tiers in `agents --json`, and a fresh
+#   models.dev cache is seeded at $T/models.json from internal/catalog/testdata/api.json, so
+#   `docket models --agent claude --json` answers cache-first and `docket agents --json` derives tiers;
+#   DOCKET_MODELS_URL points at a closed port, so a fetch (a before run's missing cache) fails at once
+#   instead of reaching models.dev. --live copies the real cache next to the copied database instead.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 # portable in-place edit: GNU sed takes -i alone, BSD wants -i ''
@@ -84,8 +90,12 @@ if [ "$live" = 1 ]; then # --live reads a copy of the real list: never injected
 	shim=none
 	src=${DOCKET_LIVE_DB:-$HOME/.local/share/docket/tasks.db}
 	sqlite3 "file:$src?mode=ro" ".backup '$DOCKET_DB'"
+	# the real catalog cache next to the copied database, so --live renders it too
+	[ -f "$HOME/.local/share/docket/models.json" ] && cp "$HOME/.local/share/docket/models.json" "$T/models.json" || true
 else
 	: > "$DOCKET_CONFIG"
+	# keep the throwaway offline: a fetch (a before run's missing cache) fails at once
+	export DOCKET_MODELS_URL=http://127.0.0.1:1/
 	(cd "$repo" &&
 	 docket add "Fixture: a task waiting to start" --prompt "x" >/dev/null &&
 	 docket add "Fixture: another idea" --prompt "x" >/dev/null &&
@@ -94,9 +104,16 @@ else
 	 docket cancel "$(docket ls --json | sed -n 's/.*"id": *"\([^"]*\)".*/\1/p' | tail -1)" >/dev/null)
 	# The replay fixture carries source and bench_of (the CLI writes bench_of on a real
 	# replay, but fixtures are plain adds): a thin shim on DOCKET_BIN adds them to
-	# `ls --json` (and gives the agents tiers), so the panel's badges and tier labels render.
+	# `ls --json`, and gives claude a provider and price tiers in `agents --json`, so the
+	# panel's badges, provider label and tier labels render. The model catalog itself
+	# comes from the seeded cache ($T/models.json, written just below): `docket models
+	# --agent claude --json` answers cache-first from it.
 	# Exported only in shim mode fixture (default; the after run of a pair): a before run
 	# (PS_SHIM=none) keeps the pristine binary, so the pair can actually differ.
+	if [ "$shim" = fixture ]; then # seed a fresh cache from the repo's own api.json fixture
+		jq -n --slurpfile api "$root/internal/catalog/testdata/api.json" \
+			'{fetched_at: (now | todate), source: "https://models.dev/api.json", api: $api[0]}' > "$T/models.json"
+	fi
 	cat > "$T/bin/docket-shot" <<EOF
 #!/bin/sh
 real="$T/bin/docket"
@@ -115,7 +132,7 @@ if [ "\$1" = agents ]; then
 	tmp=\$(mktemp)
 	"\$real" "\$@" >"\$tmp"; code=\$?
 	if [ \$code -eq 0 ]; then
-		jq 'def add: if .name == "claude" then . + {tiers: {opus: "premium", sonnet: "standard", haiku: "cheap", fable: "standard"}} else . end;
+		jq 'def add: if .name == "claude" then . + {provider: "anthropic", tiers: {opus: "premium, \$20/MTok", sonnet: "premium, \$15/MTok", haiku: "standard, \$5/MTok", fable: "standard, \$5/MTok"}} else . end;
 		    if type == "object" and has("agents") then .agents |= map(add) else map(add) end' "\$tmp"
 	else
 		cat "\$tmp" >&2
@@ -128,8 +145,8 @@ EOF
 	if [ "$shim" = fixture ]; then export DOCKET_BIN=$T/bin/docket-shot; fi # none: the pristine binary
 fi
 case $shim in
-	fixture) echo "panel-shot: shim mode fixture: DOCKET_BIN=$DOCKET_BIN injects source/bench_of into ls --json, shot $out" ;;
-	none) echo "panel-shot: shim mode none: DOCKET_BIN=$DOCKET_BIN is the pristine binary, shot $out" ;;
+	fixture) echo "panel-shot: shim mode fixture: DOCKET_BIN=$DOCKET_BIN injects source/bench_of into ls --json and provider+tiers into agents --json; catalog cache seeded at $T/models.json, shot $out" ;;
+	none) echo "panel-shot: shim mode none: DOCKET_BIN=$DOCKET_BIN is the pristine binary, no catalog cache, shot $out" ;;
 esac
 
 if [ "${PS_STATE:-}" = proof ]; then # a ready task whose proof.md shows a screenshot by relative path
@@ -155,11 +172,12 @@ PY
 	grep -q "this.open = { id: \"$rid\"" "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=proof patch failed" >&2; exit 1; }
 fi
 
-if [ "${PS_STATE:-}" = prefs ]; then # the settings screen, the worker's model dropdown open (tier labels)
+if [ "${PS_STATE:-}" = prefs ]; then # the settings screen: the worker's model dropdown open (tier labels), its Models disclosure open (catalog from the seeded cache)
 	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
 	sedi "s|this.prefs = null; *// the settings view, when open|this.prefs = { scope: \"everywhere\", repo: \"\", machine: \"\", rows: null, inputs: {} }; this.loadAgents(cx, \"\"); this.loadPrefs(cx); // the settings view, when open|" "$T/mods/docket/main.js"
-	sedi "s|this.dropdown = null;|this.dropdown = \"dk-sel-worker.model\";|" "$T/mods/docket/main.js"
+	sedi "s|this.dropdown = null;|this.dropdown = \"dk-sel-worker.model\"; this.modelsOpen = { worker: true }; this.loadCatalog(cx, \"claude\");|" "$T/mods/docket/main.js"
 	grep -q 'this.dropdown = "dk-sel-worker.model";' "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=prefs patch failed" >&2; exit 1; }
+	grep -q 'this.loadCatalog(cx, "claude");' "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=prefs catalog patch failed" >&2; exit 1; }
 fi
 export HERDR_APP_HOME=$T XDG_STATE_HOME=$T/state XDG_DATA_HOME=$T/data HERDR_TELEMETRY=0 HERDR_APP_NO_SOUND=1
 # Linux: the core's socket lives in XDG_RUNTIME_DIR, so isolate that too (with
