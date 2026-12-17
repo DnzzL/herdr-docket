@@ -473,6 +473,12 @@ this worktree's `docket` (built into the temp folder and passed as
 fixture tasks; `--live` reads a copy of your task list. Workers get a brief
 rule to use it for any panel change.
 
+Two output paths make a before/after pair: `scripts/panel-shot.sh before.png
+after.png` runs the before shot with the pristine binary (`PS_SHIM=none`) and
+the after shot with the fixture shim (`PS_SHIM=fixture`), and each run prints
+its shim mode, so the pair cannot be identical unless the change is not
+visible in the panel (then the proof says Not proven).
+
 `HERDR_APP_HOME` alone is not enough: the app then shares your herdr-core, so
 you see your spaces and a `tab.new` lands in your window. `XDG_STATE_HOME`
 moves the core's state too.
@@ -488,7 +494,9 @@ moves the core's state too.
   wake has run yet. Each was checked against a fake `hc` and `gh`.
 - `scripts/panel-shot.sh` fixtures are `todo` and `cancelled` tasks plus one `todo`
   replay from an automation (carrying source, bench_of and agent/model, so its
-  badges show): no running or review row is rendered by it (`PS_STATE=proof`
+  badges show — but only in shim mode `fixture`, the after run of a pair; a
+  before run with `PS_SHIM=none` uses the pristine binary and shows no badge):
+  no running or review row is rendered by it (`PS_STATE=proof`
   adds a ready task, open, with an image in its proof; `PS_STATE=prefs` opens the
   settings screen with the worker's model dropdown open). The panel is shown in
   the `docket` layout without the Automations tab. The throwaway app isolates
