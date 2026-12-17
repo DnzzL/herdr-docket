@@ -61,6 +61,13 @@ func (c *cmd) replay(ctx context.Context, args []string) error {
 			return usagef("replay: --agent %s: %v", *agent, err)
 		}
 	}
+	forAgent := *agent
+	if forAgent == "" {
+		forAgent = cfg.Worker.Agent
+	}
+	if err := cfg.Unused(forAgent, *model, *effort); err != nil {
+		return usagef("replay: %v", err)
+	}
 	if !act.InGit(ctx, dir) {
 		return fmt.Errorf("replay: %s is not a git repo: a replay pins a commit", dir)
 	}

@@ -569,6 +569,13 @@ func (c *cmd) add(ctx context.Context, args []string) error {
 			return usagef("add: --agent %s: %v", *agent, err)
 		}
 	}
+	who := *agent
+	if who == "" {
+		who = cfg.Worker.Agent
+	}
+	if err := cfg.Unused(who, *model, *effort); err != nil {
+		return usagef("add: %v", err)
+	}
 	if *base != "" && !(act.Act{}).HasBranch(ctx, dir, *base) {
 		return usagef("add: --base %s is not a branch of %s", *base, dir)
 	}

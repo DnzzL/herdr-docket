@@ -103,7 +103,8 @@ type Review struct {
 
 // Agent is how to start one harness interactively. "{model}" and "{effort}"
 // in Command are the task's; an empty one drops its argument and the flag
-// before it. The brief is appended as the last argument.
+// before it. A non-empty model or effort on an agent without the placeholder
+// is refused (Unused), never silently dropped. The brief is appended last.
 type Agent struct {
 	Command []string          `toml:"command"`
 	Models  []string          `toml:"models"` // offered in the panel; any other still works
@@ -147,7 +148,7 @@ func Default() Config {
 			"claude": {Command: []string{"claude", "--model", "{model}", "--effort", "{effort}"}, Models: []string{"opus", "sonnet", "haiku", "fable"}},
 			"pi":     {Command: []string{"pi", "--model", "{model}", "--thinking", "{effort}"}},
 			"codex":  {Command: []string{"codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"}},
-			"vibe":   {Command: []string{"vibe", "--trust", "--agent", "auto-approve"}}, // model: vibe's own active_model
+			"vibe":   {Command: []string{"vibe", "--trust", "--agent", "auto-approve"}}, // no {model}/{effort}: its model is vibe's own active_model; per model: one [agents.vibe-<name>] with --agent vibe-<name>
 		},
 		Notify: Notify{Command: `osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")'`},
 	}
@@ -175,7 +176,7 @@ func Load(path, home string) (Config, error) {
 			return c, fmt.Errorf("config %s: unknown keys %s", path, strings.Join(bad, ", "))
 		}
 	}
-	c.dropModels(func(k string) bool { return md.IsDefined(strings.Split(k, ".")...) })
+	c.dropUnused(func(k string) bool { return md.IsDefined(strings.Split(k, ".")...) })
 	c.md = md
 	c.Worktrees = Expand(c.Worktrees, home)
 	repos := map[string]toml.Primitive{}
@@ -218,7 +219,7 @@ func (c Config) For(repo string) (Config, error) {
 		if _, ok := m["automations"]; ok {
 			return c, fmt.Errorf("config repos.%q: automations is a machine-level table, not per-repo", repo)
 		}
-		out.dropModels(func(k string) bool { return defined(m, strings.Split(k, ".")) })
+		out.dropUnused(func(k string) bool { return defined(m, strings.Split(k, ".")) })
 	}
 	if err := out.apply(over); err != nil {
 		return c, fmt.Errorf("settings for %s: %v", repo, err)
@@ -262,9 +263,20 @@ func (c Config) validate() error {
 			errs = append(errs, fmt.Errorf("effort %q is not one of %v", e, Efforts))
 		}
 	}
-	for _, a := range []string{c.Worker.Agent, c.Review.Agent, c.Captain.Agent} {
-		if len(c.Agents[a].Command) == 0 {
-			errs = append(errs, fmt.Errorf("agent %q has no [agents.%s] command", a, a))
+	for _, r := range []struct {
+		name                 string
+		agent, model, effort string
+	}{
+		{"worker", c.Worker.Agent, c.Worker.Model, c.Worker.Effort},
+		{"review", c.Review.Agent, c.Review.Model, c.Review.Effort},
+		{"captain", c.Captain.Agent, c.Captain.Model, c.Captain.Effort},
+	} {
+		if len(c.Agents[r.agent].Command) == 0 {
+			errs = append(errs, fmt.Errorf("agent %q has no [agents.%s] command", r.agent, r.agent))
+			continue
+		}
+		if err := c.Unused(r.agent, r.model, r.effort); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %v", r.name, err))
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
@@ -297,6 +309,8 @@ func (c Config) validate() error {
 		if a.Agent != "" {
 			if _, err := c.Argv(a.Agent, "", ""); err != nil {
 				errs = append(errs, fmt.Errorf("automations.%s: agent: %v", name, err))
+			} else if err := c.Unused(a.Agent, a.Model, ""); err != nil {
+				errs = append(errs, fmt.Errorf("automations.%s: %v", name, err))
 			}
 		}
 	}
@@ -338,6 +352,24 @@ func (c Config) Takes(agent, placeholder string) bool {
 		}
 	}
 	return false
+}
+
+// Unused reports a supplied model or effort that agent's command does not
+// take: with no {model} or {effort} in [agents.<agent>], Argv would silently
+// drop the value, so refuse it instead. An empty value is the agent's own
+// default, never an error.
+func (c Config) Unused(agent, model, effort string) error {
+	if len(c.Agents[agent].Command) == 0 {
+		return fmt.Errorf("no [agents.%s] command in the config", agent)
+	}
+	var errs []error
+	if model != "" && !c.Takes(agent, "{model}") {
+		errs = append(errs, fmt.Errorf("agent %s takes no model flag; its model is its own default (vibe: the active_model of its ~/.vibe config), not %q", agent, model))
+	}
+	if effort != "" && !c.Takes(agent, "{effort}") {
+		errs = append(errs, fmt.Errorf("agent %s takes no effort flag; its effort is its own default, not %q", agent, effort))
+	}
+	return errors.Join(errs...)
 }
 
 // Expand replaces a leading ~ with home.

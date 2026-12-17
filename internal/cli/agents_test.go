@@ -240,6 +240,59 @@ func TestAnotherAgentDropsTheDefaultModel(t *testing.T) {
 	}
 }
 
+// An agent whose command has no {model} or {effort} takes none: a task that
+// supplies one fails loudly instead of dropping it. An agent with the
+// placeholder keeps free-form values.
+func TestAddFailsLoudWhenModelOrEffortGoUnused(t *testing.T) {
+	e := newEnv(t)
+	if _, errs, code := e.run(nil, "add", "--repo", e.repo, "x", "--agent", "vibe", "--model", "foo"); code == 0 ||
+		!strings.Contains(errs, "vibe") || !strings.Contains(errs, "takes no model flag") {
+		t.Fatalf("add --agent vibe --model foo: exit %d, %q", code, errs)
+	}
+	if _, errs, code := e.run(nil, "add", "--repo", e.repo, "x", "--agent", "vibe", "--effort", "high"); code == 0 ||
+		!strings.Contains(errs, "takes no effort flag") {
+		t.Fatalf("add --agent vibe --effort high: exit %d, %q", code, errs)
+	}
+	id := e.add("x", "--agent", "claude", "--model", "foo") // a free-form model is kept
+	if tk := e.show(id); tk.Agent != "claude" || tk.Model != "foo" {
+		t.Fatalf("claude --model foo not kept: %+v", tk)
+	}
+	id = e.add("y", "--model", "bar") // no --agent: the worker's agent takes it
+	if tk := e.show(id); tk.Model != "bar" {
+		t.Fatalf("default agent's --model bar not kept: %+v", tk)
+	}
+	e.config("[worker]\nagent = \"vibe\"\n") // the worker's agent takes no model
+	if _, errs, code := e.run(nil, "add", "--repo", e.repo, "z", "--model", "foo"); code == 0 ||
+		!strings.Contains(errs, "takes no model flag") {
+		t.Fatalf("add --model foo with worker vibe: exit %d, %q", code, errs)
+	}
+}
+
+// A role whose agent's command has no {model} cannot hold a model: the config
+// file and docket settings are both refused, loudly, and nothing is stored.
+func TestRoleModelTheAgentCannotTakeIsRejected(t *testing.T) {
+	e := newEnv(t)
+	e.config("[worker]\nagent = \"vibe\"\nmodel = \"opus\"\n") // both in one file table
+	if _, errs, code := e.run(nil, "settings", "--everywhere"); code == 0 ||
+		!strings.Contains(errs, "worker") || !strings.Contains(errs, "takes no model flag") {
+		t.Fatalf("file worker vibe+model: exit %d, %q", code, errs)
+	}
+	e.config("")
+	e.ok(nil, "settings", "set", "worker.agent", "vibe", "--everywhere") // alone: the default model is dropped
+	if _, errs, code := e.run(nil, "settings", "set", "worker.model", "opus", "--everywhere"); code == 0 ||
+		!strings.Contains(errs, "takes no model flag") {
+		t.Fatalf("settings set worker.model with vibe: exit %d, %q", code, errs)
+	}
+	if s := e.settings("--everywhere"); s["worker.model"].Value != "" {
+		t.Fatalf("worker.model stored anyway: %+v", s["worker.model"])
+	}
+	e.config("[repos.\"" + e.repo + "\"]\nworker.agent = \"vibe\"\nworker.model = \"opus\"\n") // a repo table too
+	if _, errs, code := e.run(nil, "settings", "--repo", e.repo); code == 0 ||
+		!strings.Contains(errs, "takes no model flag") {
+		t.Fatalf("repo table vibe+model: exit %d, %q", code, errs)
+	}
+}
+
 func TestWorkerIsAskedForScreenshotsOffProduction(t *testing.T) {
 	e := newEnv(t)
 	e.add("x", "--start", "auto")

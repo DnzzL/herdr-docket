@@ -303,6 +303,10 @@ func TestReplayRefusesBadInput(t *testing.T) {
 	if _, _, code := e.run(nil, "replay", id, "--agent", "nope"); code != 64 {
 		t.Fatalf("bad --agent: exit %d, want 64", code)
 	}
+	if _, errs, code := e.run(nil, "replay", id, "--agent", "vibe", "--model", "foo"); code != 64 ||
+		!strings.Contains(errs, "takes no model flag") {
+		t.Fatalf("replay --agent vibe --model foo: exit %d, %q", code, errs)
+	}
 	if _, _, code := e.run(nil, "replay", id, "--start", "whenever"); code != 64 {
 		t.Fatalf("bad --start: exit %d, want 64", code)
 	}

@@ -125,17 +125,27 @@ func (c *Config) apply(over map[string]string) error {
 			errs = append(errs, fmt.Errorf("%s: %v", k, err))
 		}
 	}
-	c.dropModels(func(k string) bool { _, ok := over[k]; return ok })
+	c.dropUnused(func(k string) bool { _, ok := over[k]; return ok })
 	return errors.Join(errs...)
 }
 
-// dropModels clears the model of each role whose agent a layer sets without
-// its model: a model belongs to its agent, so another agent starts on its own
-// default, never on the old one's model.
-func (c *Config) dropModels(set func(key string) bool) {
+// dropUnused clears, of each role whose agent a layer sets without its own
+// value, what the new agent cannot take: a model belongs to its agent, so
+// another agent starts on its own default, never on the old one's model;
+// same for an effort when the agent's command has no {effort} (an agent
+// that does take one keeps the role's effort, like pi getting "medium").
+// A value the layer sets itself is kept, so validate() can refuse it loudly.
+func (c *Config) dropUnused(set func(key string) bool) {
 	for _, r := range []string{"worker", "review", "captain"} {
-		if set(r+".agent") && !set(r+".model") {
+		if !set(r + ".agent") {
+			continue
+		}
+		agent := keys[r+".agent"].get(*c)
+		if !set(r + ".model") {
 			keys[r+".model"].set(c, "") //nolint:errcheck // a string never fails
+		}
+		if !set(r+".effort") && !c.Takes(agent, "{effort}") {
+			keys[r+".effort"].set(c, "") //nolint:errcheck // a string never fails
 		}
 	}
 }
