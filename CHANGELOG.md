@@ -4,6 +4,7 @@ What changed for someone using the plugin. Dates are release dates.
 
 ## v2.0.0 — unreleased
 
+- `docket replay <id>` re-runs a past task from its starting commit (a local pin branch `docket/replay/<id>-<n>`, ADR 0013) so you can compare agents and models on real past work; it never pushes and `accept` refuses it. `docket replays <id>` lists the original and its replays: agent·model·effort, state, round, open findings.
 - `docket captain --fresh` and the panel's Fresh button replace a captain whose chat grew too long: same brief and autopilot, an empty chat.
 - `accept` stops what still runs in a task's worktree (a dev server recreated its folders) and removes the folder when no file is left; a file keeps it, reported.
 - The panel shows a task's Shape open, above its proof. Settings say "Before the work" and "Before it says ready", and Fix rounds is a cap.

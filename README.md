@@ -88,6 +88,9 @@ docket reject FP-12 "also handle the empty list"
 docket start FP-13 --next       # a todo or failed task, ahead of the queue
 docket send FP-12 "use the v2 endpoint"   # type into its worker's terminal (--reviewer: its reviewer's); refused on ready/done: use reject
 docket cancel FP-14             # stops its agents, removes its worktree (kept if it has uncommitted changes)
+docket replay FP-12 [--agent A] [--model M] [--effort E] [--start manual] [--title T]
+                                # re-run FP-12 from its starting commit, on a local pin branch; never pushed, never merged
+docket replays FP-12 [--json]   # FP-12 and its replays: agent·model·effort, state, round, open findings, created
 ```
 
 A task added with `--after` is not started (`auto` and `next` included) until
@@ -244,6 +247,34 @@ Commit title, then a body that follows the `pr` skill. Accepting the task
 squash-merges the pull request on GitHub. Branches are named like
 `fp-12-cache-portal-lists`, and nothing in a branch or pull request mentions
 docket.
+
+## Comparing agents and models with replay
+
+```bash
+docket replay FP-12 --agent codex --model o3 --effort high   # another agent on the same work
+docket replays FP-12                                         # the evidence: one line per run
+```
+
+`docket replay <id>` re-runs a past task from its starting point, so you can
+compare agents and models on real past work (inspired by the Open Factory
+Spec benchmarks, but deliberately thin: no suites, no scorers, no
+configurations matrix). It pins a local branch `docket/replay/<id>-<n>` at
+the commit the original started from — the merge base of its branch and its
+base while the branch still exists, else its recorded base head, else the
+base tip now ([ADR 0013](docs/adr/0013-a-replay-pins-the-commit-the-original-started-from.md)) —
+and adds a task on that pin: `bench_of` set to the original, the original's
+prompt, a "replay: …" title, and the agent/model/effort from the flags else
+the config's worker defaults. `--start` is manual by default. The original
+task is never modified.
+
+A replay never pushes (pr is off for it, whatever the repo's config) and is
+never merged: `docket accept` on one exits 2 — "<id> is a replay of
+<bench_of>, it is never merged; cancel it when you are done comparing" — and
+the pin branch stays local. `docket cancel` works as usual. `docket replays
+<id>` lists the original and every replay of it, one per line: id,
+agent·model·effort, state, round, open-findings count, created. `ls` marks a
+replay ("replay of FP-12"), and `show` prints its `bench_of` and its
+agent/model/effort line.
 
 ## Autopilot
 

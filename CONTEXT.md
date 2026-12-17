@@ -74,6 +74,15 @@ work items (`<id><TAB><title>` per line), each new one a task of its repo marked
 config load / feed parsing), so that Source always names one item of one
 automation. _Avoid_: integration, webhook, sync
 
+**Replay**:
+A task that re-runs a past task's work from its starting commit, to compare
+agents and models on real past work: `docket replay <id>` pins a local branch
+`docket/replay/<id>-<n>` at the commit the original started from (ADR 0013)
+and adds the task on it, marked `bench_of: <id>`. A replay never pushes and
+is never merged — `accept` refuses it, `cancel` ends it — and the original
+task is never modified. `docket replays <id>` lists them side by side.
+_Avoid_: benchmark, re-run, clone
+
 **Locale**:
 Every subprocess docket spawns runs under `LC_ALL=C` (ADR 0012), whatever the
 machine's locale: output docket matches on or parses (git/gh errors,

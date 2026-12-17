@@ -7,8 +7,8 @@
 #   --live: panel reads a COPY of your task list (default: fixture tasks)
 #   PS_STATE=on|all|nofolder|fail|proof|prefs: autopilot on / scope All / space without folder / docket failing /
 #     a ready task open, its shape and its proof with an image / the settings screen, worker model dropdown open
-#   The fixture "replay from an automation" task carries source, bench_of and agent/model
-#   (a DOCKET_BIN shim adds the two the CLI does not write yet), so its badges render.
+#   The fixture "replay from an automation" task carries source and bench_of (a DOCKET_BIN
+#   shim adds them to `ls --json`: fixtures are plain adds, never a real `docket replay`), so its badges render.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 # portable in-place edit: GNU sed takes -i alone, BSD wants -i ''
@@ -75,9 +75,9 @@ else
 	 docket add "Fixture: a replay from an automation" --prompt "x" --agent claude --model opus >/dev/null &&
 	 docket add "Fixture: a third one, dropped" --prompt "x" >/dev/null &&
 	 docket cancel "$(docket ls --json | sed -n 's/.*"id": *"\([^"]*\)".*/\1/p' | tail -1)" >/dev/null)
-	# The replay fixture carries source and bench_of, fields the CLI does not
-	# write itself yet: a thin shim on DOCKET_BIN adds them to `ls --json` (and
-	# gives the agents tiers), so the panel's badges and model tier labels render.
+	# The replay fixture carries source and bench_of (the CLI writes bench_of on a real
+	# replay, but fixtures are plain adds): a thin shim on DOCKET_BIN adds them to
+	# `ls --json` (and gives the agents tiers), so the panel's badges and tier labels render.
 	cat > "$T/bin/docket-shot" <<EOF
 #!/bin/sh
 real="$T/bin/docket"
