@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -149,7 +150,13 @@ func TestReplaysListsTheOriginalAndItsReplays(t *testing.T) {
 	if tk := e.show(r3); tk.Title != "try again differently" {
 		t.Errorf("--title not honored: %q", tk.Title)
 	}
-	// the second replay got the next pin number
+	// each replay got the next pin number, as its base
+	for i, r := range []string{r1, r2, r3} {
+		want := fmt.Sprintf("docket/replay/%s-%d", id, i+1)
+		if tk := e.show(r); tk.Base != want {
+			t.Errorf("%s base %q, want %s", r, tk.Base, want)
+		}
+	}
 	if b := e.git(e.repo, "branch", "--list", "docket/replay/"+id+"-*"); !strings.Contains(b, "docket/replay/"+id+"-3") {
 		t.Errorf("pin branches: %q", b)
 	}
