@@ -34,6 +34,8 @@ func run(ctx context.Context, dir string, name string, args ...string) (string, 
 	cmd.Dir = dir
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
+	// git and gh translate their errors; some are matched on (e.g. "checked out")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(errb.String())
 		if msg == "" {
