@@ -98,16 +98,6 @@
             "props": {
               "panels": [
                 {
-                  "id": "files",
-                  "label": "Files",
-                  "icon": "mods/files/file.svg"
-                },
-                {
-                  "id": "changes",
-                  "label": "Changes",
-                  "icon": "mods/changes/changes.svg"
-                },
-                {
                   "id": "docket",
                   "label": "Tasks",
                   "icon": "mods/docket/tasks.svg"
@@ -116,6 +106,16 @@
                   "id": "docket-artifacts",
                   "label": "Proofs",
                   "icon": "mods/docket-artifacts/proofs.svg"
+                },
+                {
+                  "id": "changes",
+                  "label": "Changes",
+                  "icon": "mods/changes/changes.svg"
+                },
+                {
+                  "id": "files",
+                  "label": "Files",
+                  "icon": "mods/files/file.svg"
                 },
                 {
                   "id": "docket-graph",
@@ -181,20 +181,6 @@
                   "active": "docket",
                   "children": [
                     {
-                      "id": "files",
-                      "type": "block",
-                      "content": {
-                        "mod": "files"
-                      }
-                    },
-                    {
-                      "id": "changes",
-                      "type": "block",
-                      "content": {
-                        "mod": "changes"
-                      }
-                    },
-                    {
                       "id": "docket",
                       "type": "block",
                       "content": {
@@ -206,6 +192,20 @@
                       "type": "block",
                       "content": {
                         "mod": "docket-artifacts"
+                      }
+                    },
+                    {
+                      "id": "changes",
+                      "type": "block",
+                      "content": {
+                        "mod": "changes"
+                      }
+                    },
+                    {
+                      "id": "files",
+                      "type": "block",
+                      "content": {
+                        "mod": "files"
                       }
                     },
                     {

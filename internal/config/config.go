@@ -6,13 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
 )
+
+// automationNameRe is the charset of an [automations.<name>] key — the same
+// rule the Open Factory Spec gives path-derived identities. A name holds no
+// '/', so the Source "automation:<name>/<id>" has exactly one '/' and the
+// prefix "automation:<name>/" matches exactly one automation's tasks.
+var automationNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 type Config struct {
 	MaxRunning int                       `toml:"max_running"`
@@ -29,6 +38,9 @@ type Config struct {
 	Agents     map[string]Agent          `toml:"agents"`
 	Notify     Notify                    `toml:"notify"`
 	Repos      map[string]toml.Primitive `toml:"repos"`
+	// Automations are machine-file only: never a docket settings key, never a
+	// [repos."…"] override, never read from a repo.
+	Automations map[string]Automation `toml:"automations"`
 
 	md         toml.MetaData
 	everywhere map[string]string            // set from docket settings, over the file's globals
@@ -93,8 +105,9 @@ type Review struct {
 // in Command are the task's; an empty one drops its argument and the flag
 // before it. The brief is appended as the last argument.
 type Agent struct {
-	Command []string `toml:"command"`
-	Models  []string `toml:"models"` // offered in the panel; any other still works
+	Command []string          `toml:"command"`
+	Models  []string          `toml:"models"` // offered in the panel; any other still works
+	Tiers   map[string]string `toml:"tiers"`  // display-only label per model, like "premium": shown by docket agents and the panel, never used to pick a model
 }
 
 // Efforts are the reasoning levels an agent with "{effort}" accepts.
@@ -104,6 +117,19 @@ var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 // Values travel only in the environment, never in the command text.
 type Notify struct {
 	Command string `toml:"command"`
+}
+
+// Automation is one inbound feed: on every tick, Command runs in Repo and its
+// stdout lists external work items, one "<id>\t<title>" per line; each item
+// no task of the repo has yet becomes a task (Source "automation:<name>/<id>").
+// New tasks are manual by default: nothing runs without a person.
+type Automation struct {
+	Repo    string `toml:"repo"`    // required; expanded and canonicalized like a [repos."…"] key
+	Command string `toml:"command"` // required; run through sh -c in Repo, capped by a timeout on tick
+	Prompt  string `toml:"prompt"`  // the task's prompt; {id} and {title} are replaced per item
+	Start   string `toml:"start"`   // manual (default) | next | auto
+	Agent   string `toml:"agent"`   // optional; validated like docket add --agent
+	Model   string `toml:"model"`   // optional
 }
 
 func Default() Config {
@@ -157,6 +183,18 @@ func Load(path, home string) (Config, error) {
 		repos[canonical(Expand(k, home))] = v
 	}
 	c.Repos = repos
+	for name, a := range c.Automations {
+		if a.Repo != "" { // "" stays "": validate() reports it as missing
+			a.Repo = canonical(Expand(a.Repo, home))
+		}
+		if a.Start == "" {
+			a.Start = "manual"
+		}
+		if a.Prompt == "" {
+			a.Prompt = "Work on #{id}: {title}"
+		}
+		c.Automations[name] = a
+	}
 	return c, c.validate()
 }
 
@@ -176,6 +214,9 @@ func (c Config) For(repo string) (Config, error) {
 		var m map[string]any
 		if err := c.md.PrimitiveDecode(p, &m); err != nil {
 			return c, fmt.Errorf("config repos.%q: %v", repo, err)
+		}
+		if _, ok := m["automations"]; ok {
+			return c, fmt.Errorf("config repos.%q: automations is a machine-level table, not per-repo", repo)
 		}
 		out.dropModels(func(k string) bool { return defined(m, strings.Split(k, ".")) })
 	}
@@ -224,6 +265,39 @@ func (c Config) validate() error {
 	for _, a := range []string{c.Worker.Agent, c.Review.Agent, c.Captain.Agent} {
 		if len(c.Agents[a].Command) == 0 {
 			errs = append(errs, fmt.Errorf("agent %q has no [agents.%s] command", a, a))
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Agents)) {
+		for _, model := range slices.Sorted(maps.Keys(c.Agents[name].Tiers)) {
+			tier := c.Agents[name].Tiers[model]
+			switch {
+			case strings.ContainsAny(tier, "\n\r"):
+				errs = append(errs, fmt.Errorf("agents.%s.tiers.%s: a tier holds no newline, not %q", name, model, tier))
+			case utf8.RuneCountInString(tier) > 24:
+				errs = append(errs, fmt.Errorf("agents.%s.tiers.%s: a tier is at most 24 characters, not %d", name, model, utf8.RuneCountInString(tier)))
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Automations)) {
+		a := c.Automations[name]
+		if !automationNameRe.MatchString(name) {
+			errs = append(errs, fmt.Errorf("automations.%q: name must match ^[a-z0-9][a-z0-9_-]*$ (a lowercase letter or digit, then lowercase letters, digits, _ or -)", name))
+		}
+		switch {
+		case a.Repo == "":
+			errs = append(errs, fmt.Errorf("automations.%s: repo is required", name))
+		case a.Command == "":
+			errs = append(errs, fmt.Errorf("automations.%s: command is required", name))
+		}
+		switch a.Start {
+		case "manual", "next", "auto":
+		default:
+			errs = append(errs, fmt.Errorf("automations.%s: start is manual, next or auto, not %q", name, a.Start))
+		}
+		if a.Agent != "" {
+			if _, err := c.Argv(a.Agent, "", ""); err != nil {
+				errs = append(errs, fmt.Errorf("automations.%s: agent: %v", name, err))
+			}
 		}
 	}
 	return errors.Join(errs...)

@@ -50,12 +50,16 @@ running/review ──agent ended (tick)──▶ failed ──start──▶ que
 go install github.com/DnzzL/herdr-docket/cmd/docket@latest   # or, from a clone: make install   (PREFIX=… to move it)
 for m in docket docket-artifacts docket-graph docket-tabs; do ln -s "$PWD/mod/$m" ~/.config/herdr-app/mods/$m; done
 ln -s "$PWD/layouts/docket.json" ~/.config/herdr-app/layouts/docket.json
-herdr-app do layout.switch '{"name":"docket"}'   # Files · Changes · Tasks · Proofs · Graph · Automations on the right
+herdr-app do layout.switch '{"name":"docket"}'   # Tasks · Proofs · Changes · Files · Graph · Automations on the right
 ```
 
-The `docket` layout is herdr's `main` with a right-hand panel and five tabs:
-Files, Changes, Tasks, Proofs, Graph and Automations. Proofs lists every task's
-proof, newest first. Graph draws the `--after` links as one left-to-right chain
+The `docket` layout is herdr's `main` with a right-hand panel and six tabs, in
+the order you accept a task: **Tasks** (the queue, with a small badge per task
+when it has the metadata: `auto:<name>` for an automation's inbound task,
+`replay of <id>` for one re-run from another, the `agent·model` that worked
+it), **Proofs** (the evidence you read before accepting), **Changes** (the diff),
+**Files** (the file tree), **Graph** and **Automations**. Proofs lists every
+task's proof, newest first. Graph draws the `--after` links as one left-to-right chain
 per repo, coloured by state; it shows chains with an unfinished task (a toggle
 shows all), and a click opens the task's conversation. Automations is the `automations` mod from
 herdr-automations, for prompts on a cron; its tab stays empty without it. Instead of the layout, you can open `docket`, `docket-artifacts` and `docket-graph`
@@ -76,12 +80,27 @@ docket add "Portal API" --base feat/portal   # branch from, rebase on and accept
 docket ls                       # this repo's tasks, under a "repo DIR" line (--all: every repo)
                                 # outside git, with no tasks there: "no repo here: use --repo DIR or --all"
                                 # "[needs you: accept|closed|newer|failed|idle|reply]" ends a line that waits on you
-docket show FP-12               # state, status, findings, proof
+                                # an automation's task also shows "[source: automation:<name>/<id>]"
+docket show FP-12               # state, status, findings, proof; "agent: A  model: M  effort: E" when the task
+                                # has them (a "source:" line when it came from an automation)
+docket automations              # the [automations] feeds of the config file, and the tasks each created (--repo DIR, --json)
 docket accept FP-12             # merge into the base branch, remove the worktree
 docket reject FP-12 "also handle the empty list"
 docket start FP-13 --next       # a todo or failed task, ahead of the queue
 docket send FP-12 "use the v2 endpoint"   # type into its worker's terminal (--reviewer: its reviewer's); refused on ready/done: use reject
 docket cancel FP-14             # stops its agents, removes its worktree (kept if it has uncommitted changes)
+docket replay FP-12 [--agent A] [--model M] [--effort E] [--start manual] [--title T]
+                                # re-run FP-12 from its starting commit, on a local pin branch; never pushed, never merged
+docket replays FP-12 [--json]   # FP-12 and its replays: agent·model·effort, state, round, open findings, created
+docket agents [--repo DIR] [--json]
+                                # the agents, their models (with their tier, when one is set) and efforts,
+                                # then this repo's role defaults and the setting keys that change them:
+                                #   claude   models: opus (premium), sonnet, haiku (cheap), fable  effort: yes
+                                #   vibe     models:   effort: no
+                                #   roles for /home/thomas/Projects/portal:
+                                #     worker   claude·sonnet·medium  (worker.agent, worker.model, worker.effort)
+                                #     review   claude·opus·high     (review.agent, review.model, review.effort)
+                                #     captain  claude·sonnet·low    (captain.agent, captain.model, captain.effort)
 ```
 
 A task added with `--after` is not started (`auto` and `next` included) until
@@ -168,7 +187,9 @@ docket events --follow --only ready,failed,idle,done,pr-merged,pr-closed,pr-newe
 
 A line is: time, task, `from→to`, review round, reason. `to` is a state, or
 `idle` when a running task's worker has stopped, `pr-merged`, `pr-newer` or
-`pr-closed` when its pull request was settled elsewhere (see below).
+`pr-closed` when its pull request was settled elsewhere (see below), or
+`automation` when an [automations] command failed (no task: the reason names
+the automation and the error).
 
 ## Keep it moving: `tick`
 
@@ -178,6 +199,9 @@ Agents are its children: herdr-app only gives a pane (Open conversation, the
 Captain tab) to a terminal that has a parent. Each run, `tick`:
 
 - fails tasks whose agent has ended, and starts queued tasks in free slots;
+- runs each configured `[automations.<name>]` whose repo is on this machine:
+  its command lists work items and each new one becomes a task of its repo,
+  manual by default (see Automations below);
 - flags a running task whose worker has been idle (`hc` says idle or done) for
   `idle_after`: `ls` and `show` say "needs you: idle", an event and a
   notification go out, and the captain's autopilot is woken. The worker
@@ -234,6 +258,34 @@ squash-merges the pull request on GitHub. Branches are named like
 `fp-12-cache-portal-lists`, and nothing in a branch or pull request mentions
 docket.
 
+## Comparing agents and models with replay
+
+```bash
+docket replay FP-12 --agent codex --model o3 --effort high   # another agent on the same work
+docket replays FP-12                                         # the evidence: one line per run
+```
+
+`docket replay <id>` re-runs a past task from its starting point, so you can
+compare agents and models on real past work (inspired by the Open Factory
+Spec benchmarks, but deliberately thin: no suites, no scorers, no
+configurations matrix). It pins a local branch `docket/replay/<id>-<n>` at
+the commit the original started from — the merge base of its branch and its
+base while the branch still exists, else its recorded base head, else the
+base tip now ([ADR 0013](docs/adr/0013-a-replay-pins-the-commit-the-original-started-from.md)) —
+and adds a task on that pin: `bench_of` set to the original, the original's
+prompt, a "replay: …" title, and the agent/model/effort from the flags else
+the config's worker defaults. `--start` is manual by default. The original
+task is never modified.
+
+A replay never pushes (pr is off for it, whatever the repo's config) and is
+never merged: `docket accept` on one exits 2 — "<id> is a replay of
+<bench_of>, it is never merged; cancel it when you are done comparing" — and
+the pin branch stays local. `docket cancel` works as usual. `docket replays
+<id>` lists the original and every replay of it, one per line: id,
+agent·model·effort, state, round, open-findings count, created. `ls` marks a
+replay ("replay of FP-12"), and `show` prints its `bench_of` and its
+agent/model/effort line.
+
 ## Autopilot
 
 ```bash
@@ -270,6 +322,40 @@ When the direction names a stopping goal, the captain turns autopilot off once
 the goal is met. Ideas on a schedule work the same way: a direction like
 "propose 3 ideas as tasks" adds tasks that wait for you to start them.
 
+## Automations
+
+An **automation** brings inbound work in, inspired by the Open Factory Spec
+but local and safe. It lives in the machine's config file only —
+`$DOCKET_CONFIG` / `~/.config/docket/config.toml` — never in `docket settings`
+and never in a repo: `[automations.<name>]` names a `repo` and a `command`.
+
+On every `tick`, each automation whose canonical repo exists on this machine
+runs `command` through `sh -c` in that repo, capped at 60s (the whole process
+group is killed on timeout). Its stdout lists work items, one `<id><TAB><title>`
+per line; blank and malformed lines are skipped — a line is malformed when it
+does not hold exactly one TAB, when the id or the title is empty, or when the
+id contains `/` or TAB. The automation's `<name>` must match
+`^[a-z0-9][a-z0-9_-]*$` (config load rejects anything else), so with no `/` in a
+name or an id the Source `automation:<name>/<id>` holds exactly one `/` and can
+never name two different items. Each item that no task of
+that repo bears yet becomes a task through the same path `docket add` uses:
+the item's title, the automation's `prompt` with `{id}` and `{title}`
+replaced, `start`/`agent`/`model` as configured, and the review defaults of
+the repo's settings. `ls` and `show` print its origin as
+`source: automation:<name>/<id>`, and dedupe is by that Source, so a later tick
+adds nothing again.
+
+New tasks are `manual` by default: nothing runs without a person. `start =
+"next"` or `"auto"` is an explicit opt-in per automation; there is no
+auto-accept and no merge. A command that fails (non-zero exit or timeout)
+records an event (`docket events --only automation`) and sends a notify, and
+tick continues with the other automations. An automation whose repo is not
+on this machine is skipped.
+
+```bash
+docket automations [--repo DIR] [--json]   # the feeds, and the tasks each created
+```
+
 ## Settings
 
 The panel's ⚙ button opens the settings for every repo. "Only <repo>" switches
@@ -286,7 +372,7 @@ docket settings unset review.rounds
 Values set this way are kept in docket's database and override the config
 file. From weakest to strongest: default, file, everywhere, the file's
 `[repos."…"]` table, then this repo. A value is checked like the file before it
-is kept. Agent commands (`[agents.*]`) and `notify` stay in the file only.
+is kept. Agent commands and model tiers (`[agents.*]`, `[agents.*.tiers]`) and `notify` stay in the file only.
 
 ## Config: `~/.config/docket/config.toml`
 
@@ -338,6 +424,10 @@ every = "60m"
 [agents.claude]
 command = ["claude", "--model", "{model}", "--effort", "{effort}"]
 models = ["opus", "sonnet", "haiku", "fable"]
+[agents.claude.tiers]             # optional, display only: `docket agents` and the panel print
+opus = "premium"                   # "opus (premium)". At most 24 chars, no newline — invalid values
+haiku = "cheap"                    # are rejected at load. A tier never picks a model; only you do.
+                                   # Machine file only, like [agents.*] itself.
 [agents.pi]
 command = ["pi", "--model", "{model}", "--thinking", "{effort}"]
 [agents.codex]
@@ -348,6 +438,21 @@ command = ["vibe", "--trust", "--agent", "auto-approve"]
 [notify]                           # $DOCKET_TITLE and $DOCKET_MSG are set
 command = '''osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")' '''
 # phone: command = 'curl -s -d "$DOCKET_TITLE: $DOCKET_MSG" ntfy.sh/<your-topic>'
+
+# Inbound work, in the machine file only (never via docket settings, never
+# from a repo): on every tick, command runs in repo and lists work items, one
+# "<id><TAB><title>" per line on stdout (an id must not be empty or contain / or
+# TAB); each item no task has yet becomes a task of that repo, shown as
+# "source: automation:<name>/<id>" in ls/show. <name> must match
+# ^[a-z0-9][a-z0-9_-]*$, so that Source stays unambiguous.
+[automations.factory]
+repo    = "~/Projets/herdr-docket"   # required; ~ expanded, canonicalized like a [repos] key
+command = "gh issue list --label factory-ready --json number,title --jq '.[] | \\(.number)\\t\\(.title)'"
+                                     # (\\ and \\t are TOML escapes: the shell sees \( and \t, jq makes the TAB)
+prompt  = "Work on #{id}: {title}"  # the task's prompt; {id} and {title} are replaced per item
+start   = "manual"                  # manual (default) | next | auto
+agent   = ""                        # optional, validated like docket add --agent
+model   = ""                        # optional
 
 [repos."~/Projects/portal"]        # overrides for one repo
 max_running = 2
@@ -368,6 +473,12 @@ this worktree's `docket` (built into the temp folder and passed as
 fixture tasks; `--live` reads a copy of your task list. Workers get a brief
 rule to use it for any panel change.
 
+Two output paths make a before/after pair: `scripts/panel-shot.sh before.png
+after.png` runs the before shot with the pristine binary (`PS_SHIM=none`) and
+the after shot with the fixture shim (`PS_SHIM=fixture`), and each run prints
+its shim mode, so the pair cannot be identical unless the change is not
+visible in the panel (then the proof says Not proven).
+
 `HERDR_APP_HOME` alone is not enough: the app then shares your herdr-core, so
 you see your spaces and a `tab.new` lands in your window. `XDG_STATE_HOME`
 moves the core's state too.
@@ -379,11 +490,18 @@ moves the core's state too.
 - Clicks in the panels are not covered by tests. Their rendering was checked
   by hand, and every button calls a `docket` command that is tested. The
   layout's Automations tab was not opened.
-- Neither a real AI reviewer, a real GitHub pull request nor a real autopilot
-  wake has run yet. Each was checked against a fake `hc` and `gh`.
-- `scripts/panel-shot.sh` fixtures are `todo` and `cancelled` tasks only: no
-  running or review row is rendered by it (`PS_STATE=proof` adds a ready task, open, with an image in its proof). The panel is shown in the
-  `docket` layout without the Automations tab. macOS only (tested).
+- A real GitHub pull request (`pr = true`) has not run yet; that path was
+  checked against a fake `gh`. Real AI reviewers and real autopilot wakes
+  have run (tasks HD-1..HD-7, 2026-12-17).
+- `scripts/panel-shot.sh` fixtures are `todo` and `cancelled` tasks plus one `todo`
+  replay from an automation (carrying source, bench_of and agent/model, so its
+  badges show — but only in shim mode `fixture`, the after run of a pair; a
+  before run with `PS_SHIM=none` uses the pristine binary and shows no badge):
+  no running or review row is rendered by it (`PS_STATE=proof`
+  adds a ready task, open, with an image in its proof; `PS_STATE=prefs` opens the
+  settings screen with the worker's model dropdown open). The panel is shown in
+  the `docket` layout without the Automations tab. The throwaway app isolates
+  `XDG_RUNTIME_DIR` too, so it gets its own herdr-core on Linux as well.
 - A proof's images (`![](file)` next to `proof.md`) show in the panel, a remote task's included (read over `exec --on` as base64); a `![Before…]` picture followed by an `![After…]` one (alt text, or `avant`/`après`) sit side by side, captioned. PNGs are sized from their header, other formats fill the width. They are staged: copied to `~/.config/herdr-app/data/docket-proofs/[<machine>/]<id>/` (never cleaned).
 - A cancelled task with unmerged commits keeps its branch, and a failed task
   keeps its worktree until it is cancelled. Resetting the database restarts

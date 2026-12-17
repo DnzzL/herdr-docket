@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,15 +30,18 @@ func TestAddWithAgentModelAndEffort(t *testing.T) {
 
 func TestAgentsListsModelsAndEfforts(t *testing.T) {
 	e := newEnv(t)
-	var agents []struct {
-		Name    string
-		Models  []string
-		Model   bool
-		Efforts []string
+	var doc struct {
+		Agents []struct {
+			Name    string   `json:"name"`
+			Models  []string `json:"models"`
+			Model   bool     `json:"model"`
+			Efforts []string `json:"efforts"`
+		} `json:"agents"`
 	}
-	if err := json.Unmarshal([]byte(e.ok(nil, "agents", "--json")), &agents); err != nil {
+	if err := json.Unmarshal([]byte(e.ok(nil, "agents", "--json")), &doc); err != nil {
 		t.Fatal(err)
 	}
+	agents := doc.Agents
 	got := map[string]int{}
 	for i, a := range agents {
 		got[a.Name] = i
@@ -48,6 +52,124 @@ func TestAgentsListsModelsAndEfforts(t *testing.T) {
 	}
 	if vibe.Model || len(vibe.Efforts) != 0 {
 		t.Errorf("vibe takes neither model nor effort: %+v", vibe)
+	}
+}
+
+// claudeBlock restates the default claude agent: mentioning [agents.claude]
+// in the file replaces the default entry, so a tiers table comes after it.
+const claudeBlock = "[agents.claude]\ncommand = [\"claude\", \"--model\", \"{model}\", \"--effort\", \"{effort}\"]\nmodels = [\"opus\", \"sonnet\", \"haiku\", \"fable\"]\n"
+
+// [agents.<name>.tiers] labels models for display: docket agents shows the
+// label next to the model and prints the repo's role defaults, and --json
+// carries both next to the fields it always had.
+func TestAgentsTiersAndRoleDefaults(t *testing.T) {
+	e := newEnv(t)
+	real, _ := filepath.EvalSymlinks(e.repo)
+	e.config(claudeBlock + "[agents.claude.tiers]\nopus = \"premium\"\nhaiku = \"cheap\"\n" +
+		fmt.Sprintf("[repos.%q]\nworker.model = \"haiku\"\n", real))
+
+	out := e.ok(nil, "agents", "--repo", e.repo)
+	for _, want := range []string{
+		"models: opus (premium), sonnet, haiku (cheap), fable  effort: yes",
+		"roles for " + real + ":",
+		"claude·haiku·medium",
+		"(worker.agent, worker.model, worker.effort)",
+		"claude·opus·high",
+		"(review.agent, review.model, review.effort)",
+		"claude·sonnet·low",
+		"(captain.agent, captain.model, captain.effort)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("agents output lacks %q:\n%s", want, out)
+		}
+	}
+
+	var doc struct {
+		Agents []struct {
+			Name    string            `json:"name"`
+			Models  []string          `json:"models"`
+			Model   bool              `json:"model"`
+			Efforts []string          `json:"efforts"`
+			Tiers   map[string]string `json:"tiers"`
+		} `json:"agents"`
+		Roles map[string]struct {
+			Agent  string            `json:"agent"`
+			Model  string            `json:"model"`
+			Effort string            `json:"effort"`
+			Keys   map[string]string `json:"keys"`
+		} `json:"roles"`
+	}
+	if err := json.Unmarshal([]byte(e.ok(nil, "agents", "--repo", e.repo, "--json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]int{}
+	for i, a := range doc.Agents {
+		byName[a.Name] = i
+	}
+	claude := doc.Agents[byName["claude"]]
+	if len(claude.Models) != 4 || !claude.Model || len(claude.Efforts) == 0 {
+		t.Errorf("claude lost its old fields: %+v", claude)
+	}
+	if claude.Tiers["opus"] != "premium" || claude.Tiers["haiku"] != "cheap" || claude.Tiers["sonnet"] != "" {
+		t.Errorf("claude tiers: %+v", claude.Tiers)
+	}
+	if vibe := doc.Agents[byName["vibe"]]; vibe.Model || len(vibe.Efforts) != 0 || len(vibe.Tiers) != 0 {
+		t.Errorf("vibe takes neither model nor effort nor tiers: %+v", vibe)
+	}
+	if w := doc.Roles["worker"]; w.Agent != "claude" || w.Model != "haiku" || w.Effort != "medium" ||
+		w.Keys["agent"] != "worker.agent" || w.Keys["model"] != "worker.model" || w.Keys["effort"] != "worker.effort" {
+		t.Errorf("worker role: %+v", w)
+	}
+	if r := doc.Roles["review"]; r.Agent != "claude" || r.Model != "opus" || r.Effort != "high" || r.Keys["model"] != "review.model" {
+		t.Errorf("review role: %+v", r)
+	}
+	if c := doc.Roles["captain"]; c.Model != "sonnet" || c.Effort != "low" || c.Keys["effort"] != "captain.effort" {
+		t.Errorf("captain role: %+v", c)
+	}
+}
+
+// A tier is a short one-line string: over 24 chars or with a newline is
+// rejected at config load, an unknown key inside [agents.*] still is, and no
+// docket settings key touches tiers.
+func TestAgentTiersAreValidatedAndFileOnly(t *testing.T) {
+	e := newEnv(t)
+	e.config(claudeBlock + "[agents.claude.tiers]\nopus = \"" + strings.Repeat("x", 25) + "\"\n")
+	if _, errs, code := e.run(nil, "agents"); code == 0 || !strings.Contains(errs, "agents.claude.tiers.opus") || !strings.Contains(errs, "24") {
+		t.Fatalf("25-char tier accepted: exit %d, %q", code, errs)
+	}
+	e.config(claudeBlock + "[agents.claude.tiers]\nopus = \"a\\nb\"\n")
+	if _, errs, code := e.run(nil, "agents"); code == 0 || !strings.Contains(errs, "agents.claude.tiers.opus") || !strings.Contains(errs, "newline") {
+		t.Fatalf("newline tier accepted: exit %d, %q", code, errs)
+	}
+	e.config(claudeBlock + "[agents.claude.tiers]\nopus = \"" + strings.Repeat("x", 24) + "\"\n") // 24 chars is fine
+	if out := e.ok(nil, "agents"); !strings.Contains(out, "opus ("+strings.Repeat("x", 24)+")") {
+		t.Fatalf("24-char tier rejected:\n%s", out)
+	}
+	e.config(claudeBlock + "tier = \"premium\"\n") // a typo stays an unknown key
+	if _, errs, code := e.run(nil, "agents"); code == 0 || !strings.Contains(errs, "unknown keys agents.claude.tier") {
+		t.Fatalf("unknown key in [agents.*] accepted: exit %d, %q", code, errs)
+	}
+	e.config(claudeBlock + "[agents.claude.tiers]\nopus = \"premium\"\n")
+	if _, errs, code := e.run(nil, "settings", "set", "agents.claude.tiers.opus", "cheap"); code == 0 || !strings.Contains(errs, "unknown setting") {
+		t.Fatalf("settings accepted a tier: exit %d, %q", code, errs)
+	}
+}
+
+// docket show prints one agent/model/effort line when the task has them, and
+// no agent line when it has none.
+func TestShowPrintsTheAgentLine(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("x", "--agent", "claude", "--model", "opus", "--effort", "high")
+	if out := e.ok(nil, "show", id); !strings.Contains(out, "agent: claude  model: opus  effort: high\n") {
+		t.Fatalf("show lacks the agent line:\n%s", out)
+	}
+	id2 := e.add("y", "--agent", "pi") // no model, no effort
+	if out := e.ok(nil, "show", id2); !strings.Contains(out, "\nagent: pi\n") {
+		t.Fatalf("show for an agent without a model:\n%s", out)
+	}
+	id3 := e.add("z")
+	if out := e.ok(nil, "show", id3); strings.Contains(out, "agent:") {
+		t.Fatalf("show prints an agent line for a task without one:\n%s", out)
 	}
 }
 
@@ -122,6 +244,16 @@ func TestWorkerIsAskedForScreenshotsOffProduction(t *testing.T) {
 	e := newEnv(t)
 	e.add("x", "--start", "auto")
 	for _, want := range []string{"BEFORE screenshot first", ".docket/before.png", ".docket/after.png", "Before / After", "never production"} {
+		if !strings.Contains(e.hcLog(), want) {
+			t.Errorf("brief lacks %q", want)
+		}
+	}
+}
+
+func TestWorkerBriefSaysShapeListsEveryTouchedFile(t *testing.T) {
+	e := newEnv(t)
+	e.add("x", "--start", "auto")
+	for _, want := range []string{"shape.md lists EVERY file the change touches, not a representative subset", "reconcile it against git diff before ready", "the reviewer checks shape against the diff"} {
 		if !strings.Contains(e.hcLog(), want) {
 			t.Errorf("brief lacks %q", want)
 		}

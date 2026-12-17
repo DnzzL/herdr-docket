@@ -29,9 +29,23 @@ type Act struct {
 	Data   string        // docket's data folder (proof copies)
 }
 
-func run(ctx context.Context, dir string, name string, args ...string) (string, error) {
+// spawn builds every subprocess docket starts in this package — there is
+// no other way to get an *exec.Cmd here, so no caller can forget the locale.
+// git and gh translate their output, and act matches on some of it ("checked
+// out", "no checks reported"), while automation commands' stdout is parsed
+// (id<TAB>title) and their error text lands in events and notifies: pin
+// every child to LC_ALL=C whatever the parent env says. Go's exec keeps the
+// last value of a duplicated key, so this wins over any parent LC_ALL/LANG.
+// dir "" leaves the caller's cwd.
+func spawn(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	return cmd
+}
+
+func run(ctx context.Context, dir string, name string, args ...string) (string, error) {
+	cmd := spawn(ctx, dir, name, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	// git and gh translate their errors, and some are matched on (e.g.
@@ -47,6 +61,38 @@ func run(ctx context.Context, dir string, name string, args ...string) (string, 
 		}
 		line := name + " " + strings.Join(args, " ")
 		if len(line) > 80 { // an agent's whole brief can be in its arguments
+			line = line[:80] + "…"
+		}
+		return "", fmt.Errorf("%s: %v: %s", line, err, msg)
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+// RunShell runs cmdline through "sh -c" in dir and returns its trimmed
+// stdout, like run("sh", "-c", cmdline) with the timeout runCheck uses: the
+// command's whole process group is killed when ctx ends, and a child holding
+// the pipes open can't hang the call past WaitDelay. A failing command's
+// error carries the end of its stderr (or stdout), and says when ctx killed it.
+func RunShell(ctx context.Context, dir, cmdline string) (string, error) {
+	cmd := spawn(ctx, dir, "sh", "-c", cmdline)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group, not just sh
+	cmd.WaitDelay = 5 * time.Second
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = strings.TrimSpace(out.String())
+		}
+		if len(msg) > 300 {
+			msg = "…" + msg[len(msg)-300:]
+		}
+		if ctx.Err() != nil {
+			msg += " (killed: " + ctx.Err().Error() + ")"
+		}
+		line := "sh -c " + cmdline
+		if len(line) > 80 {
 			line = line[:80] + "…"
 		}
 		return "", fmt.Errorf("%s: %v: %s", line, err, msg)
@@ -86,6 +132,34 @@ func isGit(ctx context.Context, dir string) bool {
 func (a Act) HasBranch(ctx context.Context, repo, name string) bool {
 	_, err := git(ctx, repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+name)
 	return err == nil
+}
+
+// ReplayStart is the commit a replay of t starts from: the merge base of t's
+// branch and its base when the branch still exists locally, else t's last
+// recorded base head (BaseHead), else the base tip now. The base is t's Base,
+// or the repo's current branch when t has none.
+func (a Act) ReplayStart(ctx context.Context, t task.Task) (string, error) {
+	base := t.Base
+	if base == "" {
+		var err error
+		if base, err = git(ctx, t.Repo, "rev-parse", "--abbrev-ref", "HEAD"); err != nil {
+			return "", err
+		}
+	}
+	if t.Branch != "" && a.HasBranch(ctx, t.Repo, t.Branch) {
+		return git(ctx, t.Repo, "merge-base", t.Branch, base)
+	}
+	if t.BaseHead != "" {
+		return t.BaseHead, nil
+	}
+	return git(ctx, t.Repo, "rev-parse", base)
+}
+
+// PinBranch creates the local branch name at sha: a replay's base pin
+// (docket/replay/<id>-<n>). It stays local: nothing pushes or merges it.
+func (a Act) PinBranch(ctx context.Context, repo, name, sha string) error {
+	_, err := git(ctx, repo, "branch", name, sha)
+	return err
 }
 
 // Prepare gives t its worktree, branch and base the first time it runs.
@@ -312,7 +386,7 @@ func (a Act) State(ctx context.Context, addr string) (alive, busy bool, err erro
 // Agent is State's source: whether the terminal lives, and what hc says its
 // agent is doing ("working", "blocked", "idle", "done"; "" when it doesn't say).
 func (a Act) Agent(ctx context.Context, addr string) (alive bool, agent string, err error) {
-	out, err := exec.CommandContext(ctx, "hc", "get", addr, "--json").Output()
+	out, err := spawn(ctx, "", "hc", "get", addr, "--json").Output()
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok && ee.ExitCode() == 3 {
 		return false, "", nil
 	}
@@ -434,8 +508,9 @@ func (a Act) PRState(ctx context.Context, t task.Task) (state, head string, err 
 }
 
 // Publish pushes the task's branch and opens its pull request the first time.
+// A replay never publishes: pr is off for it, its pin branch stays local.
 func (a Act) Publish(ctx context.Context, t task.Task) (task.Task, error) {
-	if !a.Cfg.PR || t.Branch == "" {
+	if !a.Cfg.PR || t.Branch == "" || t.IsReplay() {
 		return t, nil
 	}
 	if _, err := git(ctx, t.Worktree, "push", "--force-with-lease", "-u", "origin", t.Branch); err != nil {
@@ -552,8 +627,7 @@ func (a Act) runCheck(ctx context.Context, t task.Task, tip string) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "sh", "-c", cmdline)
-	cmd.Dir = dir
+	cmd := spawn(cctx, dir, "sh", "-c", cmdline)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the whole group, not just sh
 	cmd.WaitDelay = 5 * time.Second                                                      // a child holding the pipes open can't hang us
@@ -681,8 +755,8 @@ func (a Act) Notify(ctx context.Context, title, msg string) error {
 	if a.Cfg.Notify.Command == "" {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "sh", "-c", a.Cfg.Notify.Command)
-	cmd.Env = append(os.Environ(), "DOCKET_TITLE="+title, "DOCKET_MSG="+msg)
+	cmd := spawn(ctx, "", "sh", "-c", a.Cfg.Notify.Command)
+	cmd.Env = append(cmd.Env, "DOCKET_TITLE="+title, "DOCKET_MSG="+msg) // values travel only in the environment
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return errors.New("notify: " + strings.TrimSpace(string(out)))
 	}
@@ -709,7 +783,7 @@ Report with docket (already set up for you):
 - Run the project's checks before you say you're done.
 - If you change what people see (a screen, a page, a printed output): take the BEFORE screenshot first, on the unchanged code, then the AFTER one, same screen, size and data, from a local or preview run, never production. Save them as .docket/before.png and .docket/after.png (a pair per screen, a clear suffix for more). In the proof, under a "Before / After" heading, show each pair labelled **Before** and **After**. A change people see without its pair is not ready: if you really can't, say why under "Not proven".%[2]s%[3]s
 - When done, write .docket/proof.md in your folder, in Markdown. It opens with "## What you should now know": at most three bullets the person must keep in mind, each only when it applies: "Decision: <what you chose> over <the alternative you rejected>, because <why>", "Term: <a domain term added or changed>", "Invariant: <a business rule the change relies on or moves>"; "Nothing new." when none applies. Then what changed in one to three plain lines, then each proof (a real command's output, a test run, a screenshot as a Markdown image of a file in .docket/), then a "Not proven" list. Nothing staged or mocked.
-- If the change spans several files or changes a structure, also write .docket/shape.md: the smallest view of its shape, in a few lines of fenced text, diff or tsx blocks (no Mermaid, no HTML). A call tree, a component tree or a file tree, as a diff when the shape already existed; one short sentence before each block, lines under 50 characters (it is read in a narrow panel). Then run: %[1]s ready --proof .docket/proof.md
+- If the change spans several files or changes a structure, also write .docket/shape.md: the smallest view of its shape, in a few lines of fenced text, diff or tsx blocks (no Mermaid, no HTML). A call tree, a component tree or a file tree, as a diff when the shape already existed; one short sentence before each block, lines under 50 characters (it is read in a narrow panel). shape.md lists EVERY file the change touches, not a representative subset: reconcile it against git diff before ready (the reviewer checks shape against the diff). Then run: %[1]s ready --proof .docket/proof.md
 `, a.Docket, a.prStep(), panelStep(t.Worktree)+domainStep(t.Worktree))
 	if s := strings.TrimSpace(a.Cfg.Task.Setup); s != "" {
 		fmt.Fprintf(&b, "\nBefore the work: %s\n", s)

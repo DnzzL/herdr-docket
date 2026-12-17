@@ -66,6 +66,34 @@ A repo's switch that wakes its captain on a schedule and on task events
 **Wake**:
 One delivery to the captain. It waits while the captain is busy.
 
+**Automation**:
+An inbound feed in the machine's config file only: a command whose stdout lists
+work items (`<id><TAB><title>` per line), each new one a task of its repo marked
+`source: automation:<name>/<id>`, manual by default. The `<name>` matches
+`^[a-z0-9][a-z0-9_-]*$` and an `<id>` holds no `/` or TAB (both enforced at
+config load / feed parsing), so that Source always names one item of one
+automation. _Avoid_: integration, webhook, sync
+
+**Replay**:
+A task that re-runs a past task's work from its starting commit, to compare
+agents and models on real past work: `docket replay <id>` pins a local branch
+`docket/replay/<id>-<n>` at the commit the original started from (ADR 0013)
+and adds the task on it, marked `bench_of: <id>`. A replay never pushes and
+is never merged — `accept` refuses it, `cancel` ends it — and the original
+task is never modified. `docket replays <id>` lists them side by side.
+_Avoid_: benchmark, re-run, clone
+
+**Tier**:
+A display-only label on one model (`[agents.<name>.tiers]`), like "premium"
+or "cheap": `docket agents` and the panel print it next to the model. It never
+picks a model — only a person does.
+_Avoid_: price, cost class
+
+**Locale**:
+Every subprocess docket spawns runs under `LC_ALL=C` (ADR 0012), whatever the
+machine's locale: output docket matches on or parses (git/gh errors,
+automation feeds) stays English. _Avoid_: translation, i18n
+
 **Merge**:
 What happens to a ready task: ask (the person accepts), checks (it is accepted
 once its pull request checks pass) or auto (it is accepted at once).

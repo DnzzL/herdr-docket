@@ -148,6 +148,14 @@ type task struct {
 	Reviewer string    `json:"reviewer"`
 	Worktree string    `json:"worktree"`
 	Branch   string    `json:"branch"`
+	Base     string    `json:"base"`
+	BenchOf  string    `json:"bench_of"`
+	Agent    string    `json:"agent"`
+	Model    string    `json:"model"`
+	Effort   string    `json:"effort"`
+	Title    string    `json:"title"`
+	Prompt   string    `json:"prompt"`
+	Start    string    `json:"start"`
 	PR       string    `json:"pr"`
 	PRState  string    `json:"pr_state"`
 	Round    int       `json:"round"`
@@ -157,6 +165,8 @@ type task struct {
 	Findings []finding `json:"findings"`
 	Feedback []string  `json:"feedback"`
 	Heads    []string  `json:"heads"`
+	BaseHead string    `json:"base_head"`
+	Created  string    `json:"created"`
 }
 
 func (e *env) show(id string) task {
