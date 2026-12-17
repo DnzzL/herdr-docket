@@ -267,3 +267,170 @@ func TestATaskStoredWithoutSourceStillLoads(t *testing.T) {
 		t.Fatalf("got %d tasks, want 3", got)
 	}
 }
+
+// shellQuote quotes s as one POSIX shell single-quoted word, so a feed script
+// can print any line verbatim (TABs included).
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// feedIDTable is the parseFeed table over id values: a feed line is
+// "<id>\t<title>". A line whose id is empty or contains '/' or TAB is malformed
+// and yields no item, so no two automations can ever build the same Source.
+var feedIDTable = []struct {
+	id string
+	ok bool // accepted as an item
+}{
+	{"1", true},
+	{"b/1", false},  // the F2 collider: automation a + "b/1" == automation "a/b" + "1"
+	{"", false},     // empty id
+	{"a b", true},   // a space is not a separator
+	{"a\tb", false}, // a TAB in the id: the line would carry two TABs
+	{"héllo", true}, // unicode is fine
+}
+
+// The feed rules, through the CLI: two differently-named automations run the
+// same feed; only the accepted ids become tasks, each under its own
+// "automation:<name>/<id>", every Source has exactly one '/', and docket
+// automations counts each automation's tasks exactly.
+func TestFeedIdsCannotMakeSourcesCollide(t *testing.T) {
+	e := newEnv(t)
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\nprintf '%s\\n'")
+	want := map[string]bool{} // source -> must exist
+	accepted := 0
+	for _, row := range feedIDTable {
+		fmt.Fprintf(&b, " %s", shellQuote(row.id+"\tTitle of "+row.id))
+		if row.ok {
+			accepted++
+			want["automation:a/"+row.id] = true
+			want["automation:a-b/"+row.id] = true
+		}
+	}
+	b.WriteString("\n")
+	e.feed("feed", b.String())
+	real, _ := filepath.EvalSymlinks(e.repo)
+	e.config(fmt.Sprintf("[automations.%q]\nrepo = %q\ncommand = \"feed\"\nprompt = \"P {id}\"\n"+
+		"[automations.%q]\nrepo = %q\ncommand = \"feed\"\nprompt = \"P {id}\"\n", "a", real, "a-b", real))
+
+	e.ok(nil, "tick")
+	tasks := e.list()
+	if len(tasks) != len(want) {
+		t.Fatalf("got %d tasks, want %d (%d accepted ids x 2 automations): %+v", len(tasks), len(want), accepted, tasks)
+	}
+	seen := map[string]bool{}
+	for _, tk := range tasks {
+		if !want[tk.Source] {
+			t.Errorf("unexpected task source %q (title %q)", tk.Source, tk.Title)
+		}
+		if seen[tk.Source] {
+			t.Errorf("two tasks share source %q", tk.Source)
+		}
+		seen[tk.Source] = true
+		if n := strings.Count(tk.Source, "/"); n != 1 {
+			t.Errorf("source %q has %d '/', want exactly 1", tk.Source, n)
+		}
+	}
+	var views []struct {
+		Name  string `json:"name"`
+		Tasks int    `json:"tasks"`
+	}
+	if err := json.Unmarshal([]byte(e.ok(nil, "automations", "--json")), &views); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]int{}
+	for _, v := range views {
+		byName[v.Name] = v.Tasks
+	}
+	if byName["a"] != accepted || byName["a-b"] != accepted {
+		t.Fatalf("task counts: %v, want a=%d a-b=%d", byName, accepted, accepted)
+	}
+	e.ok(nil, "tick") // dedupe still holds: nothing added twice
+	if got := len(e.list()); got != len(want) {
+		t.Fatalf("after a second tick: %d tasks, want %d", got, len(want))
+	}
+}
+
+// An automation's name must match ^[a-z0-9][a-z0-9_-]*$ (the same rule the Open
+// Factory Spec gives path-derived identities): with no '/' in a name, the
+// prefix "automation:<name>/" matches exactly one automation's tasks. Anything
+// else is rejected at config load.
+func TestAutomationNamesAreValidated(t *testing.T) {
+	e := newEnv(t)
+	real, _ := filepath.EvalSymlinks(e.repo)
+	for _, name := range []string{"a", "a1", "a-b", "a_b", "9lives", "factory"} {
+		e.config(fmt.Sprintf("[automations.%q]\nrepo = %q\ncommand = \"true\"\n", name, real))
+		if _, errs, code := e.run(nil, "ls", "--repo", e.repo); code != 0 {
+			t.Errorf("valid name %q rejected: exit %d, %q", name, code, errs)
+		}
+	}
+	for _, name := range []string{"a/b", "A", "a.b", "-a", "_a", "a b", "é"} {
+		e.config(fmt.Sprintf("[automations.%q]\nrepo = %q\ncommand = \"true\"\n", name, real))
+		_, errs, code := e.run(nil, "ls", "--repo", e.repo)
+		if code == 0 {
+			t.Errorf("invalid name %q accepted", name)
+		} else if !strings.Contains(errs, "name must match ^[a-z0-9][a-z0-9_-]*$") {
+			t.Errorf("invalid name %q: unclear error: exit %d, %q", name, code, errs)
+		}
+	}
+}
+
+// The F2 config itself fails closed at load: an automation named "a/b" is
+// rejected, so the Source "automation:a/b/1" can never be built by two
+// different automations (a feeding "b/1" and a/b feeding "1").
+func TestSlashInAutomationNameIsRejected(t *testing.T) {
+	e := newEnv(t)
+	e.feed("feedA", "#!/bin/sh\nprintf 'b/1\\tItem from a\\n'")
+	e.feed("feedB", "#!/bin/sh\nprintf '1\\tItem from a/b\\n'")
+	real, _ := filepath.EvalSymlinks(e.repo)
+	e.config(fmt.Sprintf("[automations.%q]\nrepo = %q\ncommand = \"feedA\"\n"+
+		"[automations.%q]\nrepo = %q\ncommand = \"feedB\"\n", "a", real, "a/b", real))
+	_, errs, code := e.run(nil, "tick")
+	if code == 0 {
+		t.Fatalf("config with automation name %q ticked fine; want a load error", "a/b")
+	}
+	if !strings.Contains(errs, `automations."a/b"`) || !strings.Contains(errs, "name must match") {
+		t.Fatalf("unclear error: exit %d, %q", code, errs)
+	}
+}
+
+// Two automations whose Sources look overlapping — "a" with id "b-1" and
+// "a-b" with id "1" give "automation:a/b-1" vs "automation:a-b/1" — create
+// separate tasks and are counted separately; the colliding-looking id "b/1"
+// is a malformed feed line and creates nothing.
+func TestOverlappingLookingAutomationsGetSeparateTasksAndCounts(t *testing.T) {
+	e := newEnv(t)
+	e.feed("feedA", "#!/bin/sh\nprintf 'b/1\\tColliding-looking\\nb-1\\tReal item of a\\n'")
+	e.feed("feedB", "#!/bin/sh\nprintf '1\\tItem of a-b\\n'")
+	real, _ := filepath.EvalSymlinks(e.repo)
+	e.config(fmt.Sprintf("[automations.%q]\nrepo = %q\ncommand = \"feedA\"\nprompt = \"P {id}\"\n"+
+		"[automations.%q]\nrepo = %q\ncommand = \"feedB\"\nprompt = \"P {id}\"\n", "a", real, "a-b", real))
+
+	e.ok(nil, "tick")
+	tasks := e.list()
+	want := map[string]bool{"automation:a/b-1": true, "automation:a-b/1": true}
+	if len(tasks) != len(want) {
+		t.Fatalf("got %d tasks, want %d: %+v", len(tasks), len(want), tasks)
+	}
+	for _, tk := range tasks {
+		if !want[tk.Source] {
+			t.Errorf("unexpected task source %q (title %q)", tk.Source, tk.Title)
+		}
+	}
+	var views []struct {
+		Name  string `json:"name"`
+		Tasks int    `json:"tasks"`
+	}
+	if err := json.Unmarshal([]byte(e.ok(nil, "automations", "--json")), &views); err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]int{}
+	for _, v := range views {
+		byName[v.Name] = v.Tasks
+	}
+	if byName["a"] != 1 || byName["a-b"] != 1 {
+		t.Fatalf("task counts: %v, want a=1 a-b=1", byName)
+	}
+	e.ok(nil, "tick")
+	if got := len(e.list()); got != len(want) {
+		t.Fatalf("after a second tick: %d tasks, want %d", got, len(want))
+	}
+}
