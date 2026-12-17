@@ -4,11 +4,15 @@
 # its spaces and ~/.local/share/docket are never touched. A second window opens
 # on screen for a few seconds.
 #   scripts/panel-shot.sh [out.png] [--live]
-#   --live: panel reads a COPY of your task list (default: 3 fixture tasks)
-#   PS_STATE=on|all|nofolder|fail|proof: autopilot on / scope All / space without folder / docket failing /
-#     a ready task open, its shape and its proof with an image
+#   --live: panel reads a COPY of your task list (default: fixture tasks)
+#   PS_STATE=on|all|nofolder|fail|proof|prefs: autopilot on / scope All / space without folder / docket failing /
+#     a ready task open, its shape and its proof with an image / the settings screen, worker model dropdown open
+#   The fixture "replay from an automation" task carries source, bench_of and agent/model
+#   (a DOCKET_BIN shim adds the two the CLI does not write yet), so its badges render.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
+# portable in-place edit: GNU sed takes -i alone, BSD wants -i ''
+sedi() { if sed --version >/dev/null 2>&1; then sed -i "$@"; else sed -i '' "$@"; fi; }
 out=.docket/panel.png; live=0
 for a in "$@"; do case $a in --live) live=1 ;; *) out=$a ;; esac; done
 case $out in /*) ;; *) out=$PWD/$out ;; esac
@@ -18,9 +22,14 @@ T=$(mktemp -d /tmp/ps.XXXXXX)
 cleanup() {
 	pid=$(lsof -t "$T/herdr-app.sock" 2>/dev/null | head -1 || true)
 	[ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+	# no lsof (Linux): find the app by its home in /proc/*/environ
+	for p in /proc/[0-9]*; do
+		[ -r "$p/environ" ] || continue
+		tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -q "^HERDR_APP_HOME=$T\$" && kill "${p#/proc/}" 2>/dev/null
+	done
 	sleep 2
 	# the isolated core: its holder carries our state dir, its launcher is the parent
-	for h in $(pgrep -f "$T/state" 2>/dev/null || true); do
+	for h in $(pgrep -f "$T/state" 2>/dev/null; pgrep -f "$T/run" 2>/dev/null); do
 		kill "$(ps -o ppid= -p "$h" | tr -d ' ')" "$h" 2>/dev/null || true
 	done
 	rm -rf "$T" 2>/dev/null || { sleep 3; rm -rf "$T" 2>/dev/null || true; }
@@ -28,11 +37,12 @@ cleanup() {
 trap cleanup EXIT
 trap "exit 130" INT TERM
 
-mkdir -p "$T/mods" "$T/layouts" "$T/state" "$T/data"
+mkdir -p "$T/mods" "$T/layouts" "$T/state" "$T/data" "$T/run"
+chmod 700 "$T/run"
 for m in docket docket-artifacts docket-graph docket-tabs; do [ -d "$root/mod/$m" ] && ln -s "$root/mod/$m" "$T/mods/$m"; done
 if [ "${PS_STATE:-}" = all ]; then # no click command: start the copy of the mod on scope All
 	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
-	sed -i '' 's/this.scope = "space"; *\/\/ "space"/this.scope = "all"; \/\/ "space"/' "$T/mods/docket/main.js"
+	sedi 's/this.scope = "space"; *\/\/ "space"/this.scope = "all"; \/\/ "space"/' "$T/mods/docket/main.js"
 	grep -q 'this.scope = "all"; //' "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=all patch failed" >&2; exit 1; }
 fi
 # the layout minus the Automations tab: that mod isn't in a throwaway home
@@ -62,8 +72,40 @@ else
 	(cd "$repo" &&
 	 docket add "Fixture: a task waiting to start" --prompt "x" >/dev/null &&
 	 docket add "Fixture: another idea" --prompt "x" >/dev/null &&
+	 docket add "Fixture: a replay from an automation" --prompt "x" --agent claude --model opus >/dev/null &&
 	 docket add "Fixture: a third one, dropped" --prompt "x" >/dev/null &&
 	 docket cancel "$(docket ls --json | sed -n 's/.*"id": *"\([^"]*\)".*/\1/p' | tail -1)" >/dev/null)
+	# The replay fixture carries source and bench_of, fields the CLI does not
+	# write itself yet: a thin shim on DOCKET_BIN adds them to `ls --json` (and
+	# gives the agents tiers), so the panel's badges and model tier labels render.
+	cat > "$T/bin/docket-shot" <<EOF
+#!/bin/sh
+real="$T/bin/docket"
+if [ "\$1" = ls ]; then
+	tmp=\$(mktemp)
+	"\$real" "\$@" >"\$tmp"; code=\$?
+	if [ \$code -eq 0 ]; then
+		jq --arg t "Fixture: a replay from an automation" \
+			'. as \$all | map(if .title == \$t then . + {source: "automation:nightly-bench/42", bench_of: (\$all | map(.id) | first)} else . end)' "\$tmp"
+	else
+		cat "\$tmp" >&2
+	fi
+	rm -f "\$tmp"; exit \$code
+fi
+if [ "\$1" = agents ]; then
+	tmp=\$(mktemp)
+	"\$real" "\$@" >"\$tmp"; code=\$?
+	if [ \$code -eq 0 ]; then
+		jq 'map(if .name == "claude" then . + {tiers: {opus: "premium", sonnet: "standard", haiku: "cheap", fable: "standard"}} else . end)' "\$tmp"
+	else
+		cat "\$tmp" >&2
+	fi
+	rm -f "\$tmp"; exit \$code
+fi
+exec "\$real" "\$@"
+EOF
+	chmod +x "$T/bin/docket-shot"
+	export DOCKET_BIN=$T/bin/docket-shot
 fi
 
 if [ "${PS_STATE:-}" = proof ]; then # a ready task whose proof.md shows a screenshot by relative path
@@ -85,13 +127,28 @@ PY
 	sqlite3 "$DOCKET_DB" "update tasks set data = json_set(data, '$.state', 'ready', '$.proof', '$T/proof/proof.md') where id = '$rid'"
 	# no click command: the copy of the mod starts with that task open
 	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
-	sed -i '' "s|this.open = null; *// id of|this.open = { id: \"$rid\", machine: \"\" }; // id of|" "$T/mods/docket/main.js"
+	sedi "s|this.open = null; *// id of|this.open = { id: \"$rid\", machine: \"\" }; // id of|" "$T/mods/docket/main.js"
 	grep -q "this.open = { id: \"$rid\"" "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=proof patch failed" >&2; exit 1; }
 fi
+
+if [ "${PS_STATE:-}" = prefs ]; then # the settings screen, the worker's model dropdown open (tier labels)
+	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
+	sedi "s|this.prefs = null; *// the settings view, when open|this.prefs = { scope: \"everywhere\", repo: \"\", machine: \"\", rows: null, inputs: {} }; this.loadAgents(cx, \"\"); this.loadPrefs(cx); // the settings view, when open|" "$T/mods/docket/main.js"
+	sedi "s|this.dropdown = null;|this.dropdown = \"dk-sel-worker.model\";|" "$T/mods/docket/main.js"
+	grep -q 'this.dropdown = "dk-sel-worker.model";' "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=prefs patch failed" >&2; exit 1; }
+fi
 export HERDR_APP_HOME=$T XDG_STATE_HOME=$T/state XDG_DATA_HOME=$T/data HERDR_TELEMETRY=0 HERDR_APP_NO_SOUND=1
+# Linux: the core's socket lives in XDG_RUNTIME_DIR, so isolate that too (with
+# the session's wayland/dbus sockets linked in), else the throwaway app attaches
+# to the running core and its machines. Also drop this shell's core pointers.
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+	for s in wayland-0 bus dconf pulse pipewire-0 at-spi; do ln -s "$XDG_RUNTIME_DIR/$s" "$T/run/$s" 2>/dev/null; done
+fi
+export XDG_RUNTIME_DIR=$T/run
+unset HC_SCOPE HC_TERMINAL_SOCKET HC_TERMINAL_ID
 [ "${PS_STATE:-}" = on ] && (cd "$repo" && docket autopilot on --repo "$repo" >/dev/null)
 if [ "${PS_STATE:-}" = fail ]; then # the panel's docket exits 1 on autopilot, like a broken install
-	printf '#!/bin/sh\n[ "$1" = autopilot ] && { echo "boom: config.toml: bad value" >&2; exit 1; }\nexec %s "$@"\n' "$T/bin/docket" > "$T/bin/docket-panel"
+	printf '#!/bin/sh\n[ "$1" = autopilot ] && { echo "boom: config.toml: bad value" >&2; exit 1; }\nexec %s "$@"\n' "$DOCKET_BIN" > "$T/bin/docket-panel"
 	chmod +x "$T/bin/docket-panel"; export DOCKET_BIN=$T/bin/docket-panel
 fi
 herdr-app >"$T/app.log" 2>&1 &

@@ -385,9 +385,13 @@ moves the core's state too.
   layout's Automations tab was not opened.
 - Neither a real AI reviewer, a real GitHub pull request nor a real autopilot
   wake has run yet. Each was checked against a fake `hc` and `gh`.
-- `scripts/panel-shot.sh` fixtures are `todo` and `cancelled` tasks only: no
-  running or review row is rendered by it (`PS_STATE=proof` adds a ready task, open, with an image in its proof). The panel is shown in the
-  `docket` layout without the Automations tab. macOS only (tested).
+- `scripts/panel-shot.sh` fixtures are `todo` and `cancelled` tasks plus one `todo`
+  replay from an automation (carrying source, bench_of and agent/model, so its
+  badges show): no running or review row is rendered by it (`PS_STATE=proof`
+  adds a ready task, open, with an image in its proof; `PS_STATE=prefs` opens the
+  settings screen with the worker's model dropdown open). The panel is shown in
+  the `docket` layout without the Automations tab. The throwaway app isolates
+  `XDG_RUNTIME_DIR` too, so it gets its own herdr-core on Linux as well.
 - A proof's images (`![](file)` next to `proof.md`) show in the panel, a remote task's included (read over `exec --on` as base64); a `![Before…]` picture followed by an `![After…]` one (alt text, or `avant`/`après`) sit side by side, captioned. PNGs are sized from their header, other formats fill the width. They are staged: copied to `~/.config/herdr-app/data/docket-proofs/[<machine>/]<id>/` (never cleaned).
 - A cancelled task with unmerged commits keeps its branch, and a failed task
   keeps its worktree until it is cancelled. Resetting the database restarts
