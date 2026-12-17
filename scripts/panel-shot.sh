@@ -12,7 +12,9 @@
 #     none), so a pair never shows a visual change the before run faked.
 #   PS_STATE=on|all|nofolder|fail|proof|prefs: autopilot on / scope All / space without folder / docket failing /
 #     a ready task open, its shape and its proof with an image / the settings screen, the worker's model
-#     dropdown open and its Models disclosure open (the catalog read from the seeded cache in fixture mode)
+#     dropdown open and its Models disclosure open (the catalog read from the seeded cache in fixture mode);
+#     PS_PREFS_DROPDOWN=0 keeps the dropdown closed (more of the catalog on screen), PS_PREFS_AGENT=pi
+#     sets another worker agent (its Models disclosure shows the no-provider hint)
 #   The fixture "replay from an automation" task carries source and bench_of (a DOCKET_BIN
 #   shim adds them to `ls --json`: fixtures are plain adds, never a real `docket replay`), so its badges render.
 #   In fixture mode the shim also gives claude a provider and price tiers in `agents --json`, and a fresh
@@ -172,12 +174,17 @@ PY
 	grep -q "this.open = { id: \"$rid\"" "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=proof patch failed" >&2; exit 1; }
 fi
 
-if [ "${PS_STATE:-}" = prefs ]; then # the settings screen: the worker's model dropdown open (tier labels), its Models disclosure open (catalog from the seeded cache)
+if [ "${PS_STATE:-}" = prefs ]; then # the settings screen: worker's model dropdown open (tier labels, unless PS_PREFS_DROPDOWN=0), its Models disclosure open (catalog from the seeded cache)
+	[ -n "${PS_PREFS_AGENT:-}" ] && (cd "$repo" && docket settings set worker.agent "$PS_PREFS_AGENT" --everywhere >/dev/null)
 	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
 	sedi "s|this.prefs = null; *// the settings view, when open|this.prefs = { scope: \"everywhere\", repo: \"\", machine: \"\", rows: null, inputs: {} }; this.loadAgents(cx, \"\"); this.loadPrefs(cx); // the settings view, when open|" "$T/mods/docket/main.js"
-	sedi "s|this.dropdown = null;|this.dropdown = \"dk-sel-worker.model\"; this.modelsOpen = { worker: true }; this.loadCatalog(cx, \"claude\");|" "$T/mods/docket/main.js"
-	grep -q 'this.dropdown = "dk-sel-worker.model";' "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=prefs patch failed" >&2; exit 1; }
+	repl='this.modelsOpen = { worker: true }; this.loadCatalog(cx, "claude");'
+	if [ "${PS_PREFS_DROPDOWN:-1}" = 1 ]; then repl="this.dropdown = \"dk-sel-worker.model\"; $repl"; fi
+	sedi "s|this.dropdown = null;|$repl|" "$T/mods/docket/main.js"
 	grep -q 'this.loadCatalog(cx, "claude");' "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=prefs catalog patch failed" >&2; exit 1; }
+	if [ "${PS_PREFS_DROPDOWN:-1}" = 1 ]; then
+		grep -q 'this.dropdown = "dk-sel-worker.model";' "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=prefs dropdown patch failed" >&2; exit 1; }
+	fi
 fi
 export HERDR_APP_HOME=$T XDG_STATE_HOME=$T/state XDG_DATA_HOME=$T/data HERDR_TELEMETRY=0 HERDR_APP_NO_SOUND=1
 # Linux: the core's socket lives in XDG_RUNTIME_DIR, so isolate that too (with
