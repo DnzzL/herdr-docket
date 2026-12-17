@@ -241,6 +241,9 @@ func TestModelsOfflineFallbackAndNoCache(t *testing.T) {
 	if code == 0 || !strings.Contains(errs, "no cache yet") {
 		t.Fatalf("refresh offline without cache: exit %d err %q", code, errs)
 	}
+	if strings.Contains(errs, "run docket models --refresh") {
+		t.Fatalf("refresh error suggests running --refresh again: %q", errs)
+	}
 }
 
 // docket agents derives tiers from the catalog's output price for agents with

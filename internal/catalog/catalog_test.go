@@ -191,6 +191,18 @@ func TestResolveOfflineWithoutCacheFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no cache yet") {
 		t.Fatalf("want a 'no cache yet' error, got %v", err)
 	}
+	// a plain read may suggest --refresh — that is the useful hint here
+	if !strings.Contains(err.Error(), "run docket models --refresh when online") {
+		t.Fatalf("plain read lacks the --refresh hint: %v", err)
+	}
+	// with --refresh the hint must not tell the user to run the command they just ran
+	_, err = Resolve(context.Background(), Options{URL: url, CachePath: path, Refresh: true, Now: time.Now()})
+	if err == nil || !strings.Contains(err.Error(), "no cache yet") || !strings.Contains(err.Error(), "refresh") {
+		t.Fatalf("refresh offline without cache: %v", err)
+	}
+	if strings.Contains(err.Error(), "run docket models --refresh") {
+		t.Fatalf("refresh error suggests running --refresh again: %v", err)
+	}
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a failed fetch wrote a cache: %v", err)
 	}

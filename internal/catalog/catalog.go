@@ -239,6 +239,9 @@ func Resolve(ctx context.Context, o Options) (*Result, error) {
 		o.note("catalog fetch failed (%v); using the cache from %s", err, cached.FetchedAt.Format(time.RFC3339))
 		return &Result{Cache: cached, Fallback: true}, nil
 	}
+	if o.Refresh {
+		return nil, fmt.Errorf("no cache yet at %s and the refresh fetch failed: %v", o.CachePath, err)
+	}
 	return nil, fmt.Errorf("no cache yet at %s and the fetch failed: %v — run docket models --refresh when online", o.CachePath, err)
 }
 
