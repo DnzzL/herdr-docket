@@ -21,11 +21,12 @@ sedi() { if sed --version >/dev/null 2>&1; then sed -i "$@"; else sed -i '' "$@"
 out=.docket/panel.png; live=0; first=""; second=""
 for a in "$@"; do case $a in --live) live=1 ;; --*) ;; *) if [ -z "$first" ]; then first=$a; else second=$a; fi ;; esac; done
 if [ -n "$second" ]; then # two outputs = a before/after pair: before pristine, after with the shim
-	echo "panel-shot: pair mode: before=$first shim=none, after=$second shim=fixture"
+	aftershim=fixture
 	liveflag= # $liveflag word-splits to nothing or to --live ("0" is not null, so not ${live:+--live})
-	if [ "$live" = 1 ]; then liveflag=--live; fi
+	if [ "$live" = 1 ]; then liveflag=--live; aftershim=none; fi # --live is never injected
+	echo "panel-shot: pair mode: before=$first shim=none, after=$second shim=$aftershim"
 	PS_SHIM=none sh "$0" "$first" $liveflag
-	PS_SHIM=fixture sh "$0" "$second" $liveflag
+	PS_SHIM=$aftershim sh "$0" "$second" $liveflag
 	exit 0
 fi
 if [ -n "$first" ]; then out=$first; fi
