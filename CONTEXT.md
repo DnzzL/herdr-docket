@@ -134,3 +134,16 @@ flag the task idle (`needs you: idle`, reviews included); neither accepts,
 merges, fails or marks done. `watchdog.auto_restart` restarts a stalled review
 only after a successful kill — the review runs again, nothing is accepted.
 _Avoid_: heartbeat, health check, kill switch
+
+**Gate**:
+The pre-ready freshness check that runs when a worker says `ready`, before
+the task enters review. It verifies the worktree is clean, the proof matches
+the current HEAD, referenced files exist, and the diff holds no secrets; at
+accept it can also refuse when HEAD moved after ready. Each check is a
+`docket settings` key under `[gate]` (`gate.clean_tree`, `gate.head_tested`,
+`gate.proof_synced`, `gate.refs_exist`, `gate.no_secrets`, `gate.no_amend`);
+`gate.on` is the master switch. `head_tested` and `no_amend` are opt-in: they
+require the proof to name the HEAD sha and refuse an accept when the branch
+moved. The gate fails closed — it names the failed check and blocks the
+transition, never auto-fixes or auto-commits. Git-dependent checks are
+skipped outside a git repo. _Avoid_: lint, CI, pre-commit hook
