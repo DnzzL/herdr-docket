@@ -10,9 +10,12 @@
 #   --live: panel reads a COPY of your task list (default: fixture tasks)
 #   PS_SHIM=fixture|none: inject source/bench_of into `ls --json` (default fixture; --live is always
 #     none), so a pair never shows a visual change the before run faked.
-#   PS_STATE=on|all|nofolder|fail|proof|prefs: autopilot on / scope All / space without folder / docket failing /
-#     a ready task open, its shape and its proof with an image / the settings screen, the worker's model
-#     dropdown open and its Models disclosure open (the catalog read from the seeded cache in fixture mode);
+#   PS_STATE=on|all|nofolder|fail|proof|prefs|reviewidle: autopilot on / scope All / space without folder /
+#     docket failing / a ready task open, its shape and its proof with an image / the settings screen, the
+#     worker's model dropdown open and its Models disclosure open (the catalog read from the seeded cache in
+#     fixture mode) / a review task the watchdog flagged idle, for a before/after pair of the needs-you surface;
+#   PS_BUILD_ROOT=DIR: build the docket binary from DIR instead of this repo (a before run on the base
+#     commit, the after run on the branch: same screen, same fixture, only the binary differs)
 #     PS_PREFS_DROPDOWN=0 keeps the dropdown closed (more of the catalog on screen), PS_PREFS_AGENT=pi
 #     sets another worker agent (its Models disclosure shows the no-provider hint)
 #   The fixture "replay from an automation" task carries source and bench_of (a DOCKET_BIN
@@ -78,7 +81,8 @@ printf '{"frame.welcomed":"finished","layout":"docket"}\n' > "$T/shared.json"
 printf '{"last_run":"%s","presented":[]}\n' "$(herdr-app --version | grep -o '[0-9][0-9.]*' | head -1)" > "$T/update-notes.json"
 
 # the panel and the fixtures run THIS worktree's docket, not the installed one
-mkdir "$T/bin"; (cd "$root" && go build -o "$T/bin/docket" ./cmd/docket)
+# (PS_BUILD_ROOT points the build at another checkout for a before/after pair)
+mkdir "$T/bin"; (cd "${PS_BUILD_ROOT:-$root}" && go build -o "$T/bin/docket" ./cmd/docket)
 export DOCKET_BIN=$T/bin/docket PATH=$T/bin:$PATH
 
 # a git repo for the space's folder
@@ -172,6 +176,12 @@ PY
 	rm "$T/mods/docket"; cp -R "$root/mod/docket" "$T/mods/docket"
 	sedi "s|this.open = null; *// id of|this.open = { id: \"$rid\", machine: \"\" }; // id of|" "$T/mods/docket/main.js"
 	grep -q "this.open = { id: \"$rid\"" "$T/mods/docket/main.js" || { echo "panel-shot: PS_STATE=proof patch failed" >&2; exit 1; }
+fi
+
+if [ "${PS_STATE:-}" = reviewidle ]; then # a review task the watchdog flagged idle: the panel shows its needs-you surface ("Worker idle") where the base binary shows "In review"
+	(cd "$repo" && docket add "Fixture: a review flagged idle" --prompt "x" >/dev/null)
+	rid=$(cd "$repo" && docket ls --json | jq -r '.[]|select(.title|test("flagged idle"))|.id')
+	sqlite3 "$DOCKET_DB" "update tasks set data = json_set(data, '$.state', 'review', '$.idle', json('true'), '$.status', 'in review, round 1', '$.round', 1) where id = '$rid'"
 fi
 
 if [ "${PS_STATE:-}" = prefs ]; then # the settings screen: worker's model dropdown open (tier labels, unless PS_PREFS_DROPDOWN=0), its Models disclosure open (catalog from the seeded cache)

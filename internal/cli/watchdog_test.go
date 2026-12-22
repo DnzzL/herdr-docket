@@ -260,6 +260,51 @@ func TestStallDecision(t *testing.T) {
 			}(),
 			want: watchDecision{flag: true, reason: "timeout"},
 		},
+		{
+			name: "status update mid-session keeps the session budget",
+			task: task.Task{
+				State:        task.Running,
+				SessionStart: tenMinAgo,
+				// WatchSig and LastProgress cleared by SetStatus.
+			},
+			sig:  sig(task.Running, "working"),
+			want: watchDecision{lastProgress: nowStr, watchSig: sig(task.Running, "working")},
+		},
+		{
+			name: "progress past worker timeout: flagged timeout",
+			task: task.Task{
+				State:        task.Running,
+				WatchSig:     sig(task.Running, "working"),
+				SessionStart: threeHourAgo,
+				LastProgress: tenMinAgo,
+			},
+			sig:  sig(task.Running, "idle"), // progress: the agent state changed
+			want: watchDecision{flag: true, reason: "timeout"},
+		},
+		{
+			name: "progress past review timeout: flagged timeout",
+			task: task.Task{
+				State:        task.Review,
+				WatchSig:     sig(task.Review, "working"),
+				SessionStart: now.Add(-31 * time.Minute).UTC().Format(time.RFC3339),
+				LastProgress: tenMinAgo,
+			},
+			sig:  sig(task.Review, "idle"),
+			want: watchDecision{flag: true, reason: "timeout"},
+		},
+		{
+			name: "timeout flag latches across progress",
+			task: task.Task{
+				State:        task.Running,
+				WatchSig:     sig(task.Running, "working"),
+				SessionStart: threeHourAgo,
+				LastProgress: tenMinAgo,
+				Idle:         true,
+				IdleSince:    tenMinAgo,
+			},
+			sig:  sig(task.Running, "idle"),
+			want: watchDecision{},
+		},
 	}
 
 	for _, tt := range tests {

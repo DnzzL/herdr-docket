@@ -27,7 +27,7 @@ were never dispatched, nothing runs).
 `worker.timeout` cap a session's total budget independently of progress. Past
 the budget the task is flagged idle — surfaced to the person, never failed,
 never killed. A long but progressing session trips the timeout; a stalled
-session trips the stall detector first.
+session inside its budget trips the stall detector.
 
 **The watchdog never accepts, merges, fails or marks done.** It flags
 (`needs you: idle`) and optionally restarts a stalled review
@@ -55,8 +55,19 @@ round — never an automatic accept.
 - A single LLM call taking longer than `watchdog.stall_after` (default 15m)
   with no other activity is flagged. This is intentional: a 15-minute silent
   LLM call is abnormal and worth surfacing. The threshold is configurable.
-- The panel shows "Worker idle" for a stalled review too (the `idle` need
-  predates the watchdog and its label wasn't changed). Cosmetic; the red
-  surface is correct.
+- A timeout flag latches until the session ends (the next state change):
+  progress does not clear it — a budget once exceeded stays exceeded, and
+  re-flagging every tick would spam the person. A stall flag still clears on
+  progress. A status update mid-session keeps the session budget:
+  `SessionStart` is set once per session, never reset by `docket status`.
+- When the process scan is inconclusive (no /proc and no lsof to fall back
+  on), `HasChildren` fails closed: unknown means maybe children, so no stall
+  flag — and no auto-restart kill — rests on a failed scan.
+- The auto-restart follows a successful kill only: a failed kill leaves the
+  task flagged and tells the person, never two reviewers on one task.
+- A flagged review surfaces as "Worker idle" in the panel and as
+  `needs you: idle` in `docket show`/`list`: `NeedsYou` covers Review tasks
+  now. That is the point — a stalled review must be visible — and it is a
+  visible change, proven with a before/after panel pair.
 - Tasks stored before the watchdog get their baseline on the first tick after
   upgrade; their session start is that tick, not their original start.

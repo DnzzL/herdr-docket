@@ -575,3 +575,90 @@ func TestWatchdogAutoRestartStalledReview(t *testing.T) {
 	}
 }
 
+// A session past its budget is flagged even while it progresses: the timeout
+// is wall-clock, independent of the signature. Progress must not hide it.
+func TestWatchdogFlagsProgressingSessionPastTimeout(t *testing.T) {
+	e := newEnv(t)
+	e.config("[watchdog]\nstall_after = \"1h\"\n") // only the timeout may fire
+	id := e.add("x", "--start", "auto")
+	e.ok(nil, "tick") // baseline: SessionStart set
+
+	// Budget exhausted: worker.timeout 0s means immediately over budget.
+	e.ok(nil, "settings", "set", "worker.timeout", "0s", "--repo", e.repo)
+
+	// The agent works (the signature changes) — progress, yet the timeout fires.
+	writeFile(e.hc, "busy-t1")
+	e.ok(nil, "tick")
+	tk := e.show(id)
+	if tk.NeedsYou == nil || *tk.NeedsYou != "idle" {
+		t.Fatalf("got %+v, want needs you idle (timeout fires through progress)", tk)
+	}
+	if got := e.events(); !strings.Contains(got[len(got)-1], "watchdog: timeout") {
+		t.Fatalf("events: %v", got)
+	}
+}
+
+// A status update must not reset the session budget: SetStatus clears the
+// watchdog tracking, and the next ticks must keep the original SessionStart.
+func TestWatchdogStatusUpdateKeepsSessionBudget(t *testing.T) {
+	e := newEnv(t)
+	e.config("[watchdog]\nstall_after = \"1h\"\n")
+	id := e.add("x", "--start", "auto")
+	e.ok(nil, "tick") // baseline: SessionStart = now
+
+	// Let the session age past a 1s budget, then speak.
+	time.Sleep(1100 * time.Millisecond)
+	e.ok(nil, "settings", "set", "worker.timeout", "1s", "--repo", e.repo)
+	e.ok(worker(id), "status", "still working")
+
+	// The tick after the status re-baselines the signature; the next one
+	// evaluates the kept SessionStart against the budget and flags.
+	e.ok(nil, "tick")
+	e.ok(nil, "tick")
+	tk := e.show(id)
+	if tk.NeedsYou == nil || *tk.NeedsYou != "idle" {
+		t.Fatalf("got %+v, want needs you idle (a status must not reset the budget)", tk)
+	}
+	if got := e.events(); !strings.Contains(got[len(got)-1], "watchdog: timeout") {
+		t.Fatalf("events: %v", got)
+	}
+}
+
+// auto_restart never starts a second reviewer when the kill of the old one
+// fails: two reviewers on one task would both write findings. The task stays
+// flagged and the person is told why no restart happened.
+func TestWatchdogAutoRestartSkipsWhenKillFails(t *testing.T) {
+	e := newEnv(t)
+	e.config("[watchdog]\nstall_after = \"0s\"\nauto_restart = true\n[review]\ntimeout = \"1h\"\n")
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	tk := e.show(id)
+	oldReviewer := tk.Reviewer
+	e.wantState(id, "review")
+
+	e.ok(nil, "tick") // baseline
+
+	// The kill of the old reviewer fails: it would still be running.
+	os.WriteFile(filepath.Join(e.hc, "kill-fails"), nil, 0o644)
+	runs := strings.Count(e.hcLog(), "run ")
+
+	e.ok(nil, "tick") // stalled → flag + restart attempted, kill fails
+
+	tk = e.show(id)
+	if tk.State != "review" {
+		t.Fatalf("state %q, want review", tk.State)
+	}
+	if tk.Reviewer != oldReviewer {
+		t.Fatalf("reviewer %q, want the old %q (no second reviewer on a failed kill)", tk.Reviewer, oldReviewer)
+	}
+	if tk.NeedsYou == nil || *tk.NeedsYou != "idle" {
+		t.Fatalf("got %+v, want still flagged idle", tk)
+	}
+	if got := strings.Count(e.hcLog(), "run "); got != runs {
+		t.Fatalf("hc run count %d → %d: a second reviewer was started on a failed kill", runs, got)
+	}
+	if !strings.Contains(e.read("notified"), "restart skipped") {
+		t.Errorf("not notified of the skipped restart: %q", e.read("notified"))
+	}
+}
+

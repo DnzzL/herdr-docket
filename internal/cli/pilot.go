@@ -87,7 +87,7 @@ func (c *cmd) retireCaptain(ctx context.Context, repo, space string) error {
 	}); err != nil {
 		return err
 	}
-	a.Kill(ctx, old) // after the write: run from the captain itself, this ends the caller
+	_ = a.Kill(ctx, old) // after the write: run from the captain itself, this ends the caller; best effort
 	return nil
 }
 

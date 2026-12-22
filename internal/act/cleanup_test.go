@@ -80,3 +80,50 @@ func ended(c *exec.Cmd) bool {
 		return false
 	}
 }
+
+// An inconclusive process scan fails closed: unknown means maybe children,
+// so the watchdog never flags — let alone kills — on a failed scan.
+func TestChildrenPresentFailsClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		pids       []int
+		conclusive bool
+		want       bool
+	}{
+		{"conclusive, children running", []int{4, 2}, true, true},
+		{"conclusive, no children", nil, true, false},
+		{"inconclusive scan fails closed", nil, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := childrenPresent(tc.pids, tc.conclusive); got != tc.want {
+				t.Errorf("childrenPresent(%v, %v) = %v, want %v", tc.pids, tc.conclusive, got, tc.want)
+			}
+		})
+	}
+}
+
+// Without lsof on PATH the fallback scan is inconclusive, not empty.
+func TestLsofInInconclusiveWithoutLsof(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, conclusive := lsofIn(context.Background(), t.TempDir(), os.Getpid(), func(string) bool { return true })
+	if conclusive {
+		t.Fatal("a scan without lsof must be inconclusive")
+	}
+}
+
+// lsof exits 1 when some process cannot be read: its output still counts.
+func TestLsofInOutputCountsDespiteExit1(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "lsof"), []byte("#!/bin/sh\necho p999\necho n/work/x\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	in := func(cwd string) bool { return cwd == "/work/x" }
+	pids, conclusive := lsofIn(context.Background(), "/work/x", os.Getpid(), in)
+	if !conclusive {
+		t.Fatal("lsof output must be conclusive even when it exits 1")
+	}
+	if len(pids) != 1 || pids[0] != 999 {
+		t.Fatalf("pids %v, want [999]", pids)
+	}
+}

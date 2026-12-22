@@ -45,7 +45,10 @@ get)
 kill)
   # the real hc ends the terminal's process tree, the caller's included when
   # docket runs inside it: selfkill makes the fake kill its parent, docket
-  [ -e "$FAKEHC/selfkill" ] && kill -9 $PPID ;;
+  [ -e "$FAKEHC/selfkill" ] && kill -9 $PPID
+  # kill-fails makes the kill fail: the terminal would still be running
+  [ -e "$FAKEHC/kill-fails" ] && { echo "cannot kill $2" >&2; exit 1; }
+  exit 0 ;;
 esac
 `
 

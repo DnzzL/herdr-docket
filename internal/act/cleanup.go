@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -53,7 +54,7 @@ func clearDir(dir string) error {
 
 // stopProcesses ends the processes whose working folder is dir or inside it.
 func stopProcesses(ctx context.Context, dir string) {
-	pids := processesIn(ctx, dir)
+	pids, _ := processesIn(ctx, dir)
 	for _, pid := range pids {
 		syscall.Kill(pid, syscall.SIGTERM) //nolint:errcheck // already gone is fine
 	}
@@ -67,8 +68,10 @@ func stopProcesses(ctx context.Context, dir string) {
 }
 
 // processesIn lists pids whose working folder is dir or under it, from
-// /proc on Linux, else from lsof.
-func processesIn(ctx context.Context, dir string) []int {
+// /proc on Linux, else from lsof. The second return reports whether the scan
+// was conclusive: false when neither /proc nor lsof could enumerate
+// processes, so callers fail closed instead of assuming no children.
+func processesIn(ctx context.Context, dir string) ([]int, bool) {
 	dir = filepath.Clean(dir)
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
@@ -86,15 +89,20 @@ func processesIn(ctx context.Context, dir string) []int {
 				pids = append(pids, pid)
 			}
 		}
-		return pids
+		return pids, true
 	}
 	return lsofIn(ctx, dir, self, in)
 }
 
 // lsofIn is processesIn's fallback where /proc does not exist. lsof exits 1
-// when some process can't be read: its output still counts.
-func lsofIn(ctx context.Context, dir string, self int, in func(string) bool) []int {
-	out, _ := spawn(ctx, "", "lsof", "-a", "-d", "cwd", "-Fpn").Output() //nolint:errcheck
+// when some process can't be read: its output still counts. The scan is
+// inconclusive only when lsof itself could not run.
+func lsofIn(ctx context.Context, dir string, self int, in func(string) bool) ([]int, bool) {
+	out, err := spawn(ctx, "", "lsof", "-a", "-d", "cwd", "-Fpn").Output()
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
+		return nil, false // lsof could not run: nothing was enumerated
+	}
 	var pids []int
 	pid := 0
 	for _, line := range strings.Split(string(out), "\n") {
@@ -105,5 +113,5 @@ func lsofIn(ctx context.Context, dir string, self int, in func(string) bool) []i
 			pids = append(pids, pid)
 		}
 	}
-	return pids
+	return pids, true
 }

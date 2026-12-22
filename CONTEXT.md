@@ -126,8 +126,11 @@ The liveness check in `tick` that flags a worker or reviewer session making no
 progress. Progress is any observable change: a commit, a file edit, a status-update, an agent-state change, a child process started or finished in the
 worktree. A **stall** is the absence of progress for `watchdog.stall_after`
 with no child process running — a build or test suite in the worktree is never
-a stall. A **timeout** is wall-clock only: the session exceeded `review.timeout`
-or `worker.timeout`. Both flag the task idle (`needs you: idle`); neither
-accepts, merges, fails or marks done. `watchdog.auto_restart` restarts a
-stalled review — the review runs again, nothing is accepted.
+a stall, and an inconclusive process scan (no /proc, no lsof) means maybe
+children, never a stall. A **timeout** is wall-clock only: the session exceeded
+`review.timeout` or `worker.timeout` — it fires even through progress and
+latches until the session ends; a status update never resets the budget. Both
+flag the task idle (`needs you: idle`, reviews included); neither accepts,
+merges, fails or marks done. `watchdog.auto_restart` restarts a stalled review
+only after a successful kill — the review runs again, nothing is accepted.
 _Avoid_: heartbeat, health check, kill switch

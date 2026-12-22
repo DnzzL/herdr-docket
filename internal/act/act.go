@@ -418,13 +418,19 @@ func (a Act) Agent(ctx context.Context, addr string) (alive bool, agent string, 
 
 // HasChildren reports whether any process runs with its working directory in
 // the task's worktree: a build, a test suite, a dev server. Their presence
-// means work is happening, so the watchdog must not flag a stall.
+// means work is happening, so the watchdog must not flag a stall. An
+// inconclusive scan fails closed: unknown means maybe children, and a flag —
+// let alone a kill — must never rest on a failed scan.
 func (a Act) HasChildren(ctx context.Context, worktree string) bool {
 	if worktree == "" {
 		return false
 	}
-	return len(processesIn(ctx, worktree)) > 0
+	pids, conclusive := processesIn(ctx, worktree)
+	return childrenPresent(pids, conclusive)
 }
+
+// childrenPresent is HasChildren's pure decision, table-tested.
+func childrenPresent(pids []int, conclusive bool) bool { return !conclusive || len(pids) > 0 }
 
 // ProgressSig computes a signature of the task's observable state. Any change
 // between two ticks means progress: a new commit, a file edit, a status update,
@@ -444,7 +450,11 @@ func (a Act) ProgressSig(ctx context.Context, t task.Task, agentState string) st
 		fmt.Fprintf(&b, "%x", h)
 	}
 	b.WriteString("\x00")
-	fmt.Fprintf(&b, "%d", len(processesIn(ctx, t.Worktree)))
+	if pids, conclusive := processesIn(ctx, t.Worktree); conclusive {
+		fmt.Fprintf(&b, "%d", len(pids))
+	} else {
+		b.WriteString("?") // inconclusive scan: a stable mark, not a flapping count
+	}
 	b.WriteString("\x00")
 	h := sha1.Sum([]byte(t.Status))
 	fmt.Fprintf(&b, "%x", h)
@@ -484,11 +494,15 @@ func (a Act) Checks(ctx context.Context, t task.Task) (string, []string, error) 
 	return "pass", nil, nil
 }
 
-// Kill ends the terminal at addr; one already gone is fine.
-func (a Act) Kill(ctx context.Context, addr string) {
-	if addr != "" {
-		run(ctx, "", "hc", "kill", addr) //nolint:errcheck // best effort
+// Kill ends the terminal at addr; one already gone is fine. The error comes
+// back so a caller that starts a replacement (the watchdog's restart) can
+// fail closed instead of running two terminals on one task.
+func (a Act) Kill(ctx context.Context, addr string) error {
+	if addr == "" {
+		return nil
 	}
+	_, err := run(ctx, "", "hc", "kill", addr)
+	return err
 }
 
 // Head is the commit the task's branch is at, or "" outside git.

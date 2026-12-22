@@ -106,7 +106,10 @@ func TestEveryEntryPointForcesLCAllC(t *testing.T) {
 		}},
 		{"lsofIn (processesIn fallback)", func(t *testing.T) string {
 			os.Remove(lclog)
-			pids := lsofIn(ctx, dir, os.Getpid(), func(cwd string) bool { return cwd == dir })
+			pids, conclusive := lsofIn(ctx, dir, os.Getpid(), func(cwd string) bool { return cwd == dir })
+			if !conclusive {
+				t.Fatal("lsofIn: a scan with a working lsof must be conclusive")
+			}
 			if len(pids) != 1 || pids[0] != 4242 {
 				t.Fatalf("lsofIn pids %v, want [4242]", pids)
 			}
