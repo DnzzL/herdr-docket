@@ -80,6 +80,8 @@ var keys = map[string]key{
 	"review.timeout":       str(func(c *Config) *string { return &c.Review.Timeout }),
 	"watchdog.stall_after": str(func(c *Config) *string { return &c.Watchdog.StallAfter }),
 	"watchdog.auto_restart": flag(func(c *Config) *bool { return &c.Watchdog.AutoRestart }),
+	"notify.ready":        flag(func(c *Config) *bool { return &c.Notify.Ready }),
+	"notify.ready_format": str(func(c *Config) *string { return &c.Notify.ReadyFormat }),
 	"gate.on":           flag(func(c *Config) *bool { return &c.Gate.On }),
 	"gate.clean_tree":   flag(func(c *Config) *bool { return &c.Gate.CleanTree }),
 	"gate.head_tested":  flag(func(c *Config) *bool { return &c.Gate.HeadTested }),

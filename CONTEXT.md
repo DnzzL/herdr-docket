@@ -150,3 +150,14 @@ git repo; inside one, a git error, an unset base, or a base that is the
 task's own branch fails the check, never skips it — `no_secrets` scans
 merge-base..HEAD and needs the task's base branch to do it.
 _Avoid_: lint, CI, pre-commit hook
+
+**Notify**:
+The one-line message docket sends the person through `notify.command` (a
+shell command run with `$DOCKET_TITLE` and `$DOCKET_MSG` in its environment,
+never in the command text). It fires on state transitions that need the
+person: a task becoming ready (`notify.ready`, on by default, its headline
+shaped by `notify.ready_format` with `{id}`, `{title}` and `{repo}`
+replaced), a task failed, a worker idle, a watchdog decision, open must-fix
+findings past the round cap. A notify failure is reported on stderr, never
+fatal; it never accepts, merges or moves a task. _Avoid_: alert, push,
+webhook

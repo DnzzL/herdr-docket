@@ -147,8 +147,13 @@ var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 // Notify runs Command through sh with $DOCKET_TITLE and $DOCKET_MSG set.
 // Values travel only in the environment, never in the command text.
+// Ready and ReadyFormat govern the one-line notification when a task becomes
+// ready: Ready is the master switch, ReadyFormat shapes $DOCKET_TITLE with
+// {id}, {title} and {repo} replaced.
 type Notify struct {
-	Command string `toml:"command"`
+	Command     string `toml:"command"`
+	Ready       bool   `toml:"ready"`        // notify when a task becomes ready
+	ReadyFormat string `toml:"ready_format"` // $DOCKET_TITLE format: {id}, {title}, {repo}
 }
 
 // Automation is one inbound feed: on every tick, Command runs in Repo and its
@@ -184,7 +189,11 @@ func Default() Config {
 			"codex":  {Command: []string{"codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"}, Provider: "openai"},
 			"vibe":   {Command: []string{"vibe", "--trust", "--agent", "auto-approve"}, Provider: "mistral"}, // no {model}/{effort}: its model is vibe's own active_model; per model: one [agents.vibe-<name>] with --agent vibe-<name>
 		},
-		Notify: Notify{Command: `osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")'`},
+		Notify: Notify{
+			Command:     `osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")'`,
+			Ready:       true,
+			ReadyFormat: "{id} ready to accept: {title} ({repo})",
+		},
 	}
 }
 
@@ -265,6 +274,9 @@ func (c Config) validate() error {
 	var errs []error
 	if c.MaxRunning < 1 {
 		errs = append(errs, fmt.Errorf("max_running must be at least 1"))
+	}
+	if strings.ContainsAny(c.Notify.ReadyFormat, "\n\r") {
+		errs = append(errs, fmt.Errorf("notify.ready_format: a format holds no newline"))
 	}
 	if c.Review.Rounds < 0 {
 		errs = append(errs, fmt.Errorf("review.rounds must be 0 or more"))

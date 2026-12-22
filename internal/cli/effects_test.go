@@ -798,3 +798,86 @@ func TestARejectAsksToRecordThePersonsDecision(t *testing.T) {
 		t.Errorf("reject note does not ask to record the decision:\n%s", log)
 	}
 }
+
+func TestReadyNotifiesOnceWithIdTitleAndRepo(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("Cache the lists", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+
+	n := e.read("notified")
+	lines := strings.Count(n, "\n")
+	if lines != 1 {
+		t.Fatalf("expected exactly 1 notification, got %d:\n%s", lines, n)
+	}
+	for _, want := range []string{id, "Cache the lists", e.repo} {
+		if !strings.Contains(n, want) {
+			t.Errorf("notification lacks %q:\n%s", want, n)
+		}
+	}
+}
+
+func TestReadyNotificationDoesNotFireOnOtherTransitions(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+
+	// running → review: no ready notification
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	if n := e.read("notified"); n != "" {
+		t.Fatalf("notified on running→review:\n%s", n)
+	}
+
+	// review → running (verdict fail): no ready notification
+	e.ok(reviewer(id), "finding", "major", "cache never expires")
+	e.ok(reviewer(id), "verdict", "fail")
+	if n := e.read("notified"); n != "" {
+		t.Fatalf("notified on review→running:\n%s", n)
+	}
+
+	// running → review again, then review → ready: exactly one notification
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	if n := e.read("notified"); n != "" {
+		t.Fatalf("notified on second running→review:\n%s", n)
+	}
+	e.ok(reviewer(id), "resolve", "F1", "fixed", "ok")
+	e.ok(reviewer(id), "verdict", "pass")
+	n := e.read("notified")
+	if lines := strings.Count(n, "\n"); lines != 1 {
+		t.Fatalf("expected exactly 1 notification after ready, got %d:\n%s", lines, n)
+	}
+}
+
+func TestReadyNotificationCanBeDisabled(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.ok(nil, "settings", "set", "notify.ready", "false", "--everywhere")
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+	e.wantState(id, "ready")
+	if n := e.read("notified"); n != "" {
+		t.Fatalf("notified despite notify.ready=false:\n%s", n)
+	}
+}
+
+func TestReadyNotificationCustomFormat(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.ok(nil, "settings", "set", "notify.ready_format", "{id} done: {title} @ {repo}", "--everywhere")
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+
+	n := e.read("notified")
+	want := id + " done: x @ " + e.repo
+	if !strings.Contains(n, want) {
+		t.Fatalf("custom format not applied, got %q, want substring %q", n, want)
+	}
+}

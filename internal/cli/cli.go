@@ -479,7 +479,9 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 		c.notify(ctx, a, t, fmt.Sprintf("needs you: %d must-fix finding%s left after %d review rounds", n, map[bool]string{true: "s"}[n > 1], t.Round))
 	case to == task.Ready:
 		if a.Cfg.Merge != "auto" {
-			c.notify(ctx, a, t, "ready to accept")
+			if a.Cfg.Notify.Ready {
+				c.notifyReady(ctx, a, t)
+			}
 		} else if err := c.acceptTask(ctx, t); err != nil {
 			c.notify(ctx, a, t, "auto-merge failed: "+err.Error())
 		}
@@ -498,6 +500,21 @@ func (c *cmd) effect(ctx context.Context, ch change) (task.Task, error) {
 
 func (c *cmd) notify(ctx context.Context, a act.Act, t task.Task, what string) {
 	if err := a.Notify(ctx, t.ID+" "+what, t.Title); err != nil {
+		fmt.Fprintf(c.warn, "docket: %s: %v\n", t.ID, err)
+	}
+}
+
+// notifyReady tells the person a task became ready, through notify.command.
+// The headline comes from notify.ready_format, with {id}, {title} and {repo}
+// replaced; the task's title rides as $DOCKET_MSG. A failure is reported,
+// not fatal.
+func (c *cmd) notifyReady(ctx context.Context, a act.Act, t task.Task) {
+	format := a.Cfg.Notify.ReadyFormat
+	if format == "" {
+		format = "{id} ready to accept: {title} ({repo})"
+	}
+	title := strings.NewReplacer("{id}", t.ID, "{title}", t.Title, "{repo}", t.Repo).Replace(format)
+	if err := a.Notify(ctx, title, t.Title); err != nil {
 		fmt.Fprintf(c.warn, "docket: %s: %v\n", t.ID, err)
 	}
 }
