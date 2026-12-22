@@ -7,54 +7,63 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/DnzzL/herdr-docket/internal/config"
 )
 
-// setupRepo creates a git repo in a temp dir with one commit and returns
-// the repo path and the HEAD sha.
-func setupRepo(t *testing.T) (string, string) {
+// gitIn runs a git command in dir and returns its trimmed stdout.
+func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	dir := t.TempDir()
-	run := func(args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "LC_ALL=C",
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-		}
-		return strings.TrimSpace(string(out))
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "LC_ALL=C",
+		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test",
+		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
-	run("init", "-q")
-	run("config", "user.name", "test")
-	run("config", "user.email", "test@test")
+	return strings.TrimSpace(string(out))
+}
+
+// setupRepo creates a repo on main with one commit, plus a linked worktree
+// on a task branch, like a started task has. It returns the repo, the
+// worktree, and the commit both start at.
+func setupRepo(t *testing.T) (repo, wt, head string) {
+	t.Helper()
+	repo = t.TempDir()
+	gitIn(t, repo, "init", "-q", "-b", "main")
+	gitIn(t, repo, "config", "user.name", "test")
+	gitIn(t, repo, "config", "user.email", "test@test")
 	// Exclude .docket/ like act.excludeDocketDir does, so proof files do not
-	// show up as uncommitted changes.
-	excludeDir := filepath.Join(dir, ".git", "info")
+	// show up as uncommitted changes. info/exclude applies to every worktree.
+	excludeDir := filepath.Join(repo, ".git", "info")
 	if err := os.MkdirAll(excludeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(excludeDir, "exclude"), []byte(".docket/\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	run("add", ".")
-	run("commit", "-q", "-m", "initial")
-	head := run("rev-parse", "HEAD")
-	return dir, head
+	gitIn(t, repo, "add", ".")
+	gitIn(t, repo, "commit", "-q", "-m", "initial")
+	head = gitIn(t, repo, "rev-parse", "HEAD")
+	wt = filepath.Join(t.TempDir(), "wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "task", wt)
+	return repo, wt, head
 }
 
-// writeProof writes a proof file in dir referencing head.
-func writeProof(t *testing.T, dir, head string, extra string) string {
+// target builds the Check target for a task worktree merging into main.
+func target(repo, wt, proof, head string) Target {
+	return Target{Repo: repo, Worktree: wt, Proof: proof, Head: head, Base: "main"}
+}
+
+// writeProof writes a proof file in the worktree referencing head.
+func writeProof(t *testing.T, wt, head string, extra string) string {
 	t.Helper()
-	p := filepath.Join(dir, ".docket", "proof.md")
+	p := filepath.Join(wt, ".docket", "proof.md")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -62,12 +71,19 @@ func writeProof(t *testing.T, dir, head string, extra string) string {
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Ensure the proof is newer than the HEAD commit.
-	future := time.Now().Add(time.Hour)
-	if err := os.Chtimes(p, future, future); err != nil {
+	return p
+}
+
+// commitFile writes body to file in dir and commits it; it returns the new
+// HEAD sha.
+func commitFile(t *testing.T, dir, file, body string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return p
+	gitIn(t, dir, "add", file)
+	gitIn(t, dir, "commit", "-q", "-m", file)
+	return gitIn(t, dir, "rev-parse", "HEAD")
 }
 
 func allOn() config.Config {
@@ -76,247 +92,253 @@ func allOn() config.Config {
 	return c
 }
 
+// failuresNamed returns the check names in res.
+func failuresNamed(res Result) map[string]bool {
+	named := map[string]bool{}
+	for _, f := range res.Failures {
+		named[f.Check] = true
+	}
+	return named
+}
+
 func TestCheck_CleanTree(t *testing.T) {
-	dir, head := setupRepo(t)
-	proof := writeProof(t, dir, head, "")
+	repo, wt, head := setupRepo(t)
+	proof := writeProof(t, wt, head, "")
 	cfg := allOn()
 
 	// Clean worktree: passes.
-	res := Check(context.Background(), cfg, dir, proof, head)
+	res := Check(context.Background(), cfg, target(repo, wt, proof, head))
 	if !res.OK() {
 		t.Errorf("clean worktree: expected OK, got %v", res.Error())
 	}
 
 	// Dirty worktree: fails with gate.clean_tree.
-	if err := os.WriteFile(filepath.Join(dir, "dirty.txt"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(wt, "dirty.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res = Check(context.Background(), cfg, dir, proof, head)
-	if res.OK() {
-		t.Error("dirty worktree: expected failure, got OK")
-	}
-	found := false
-	for _, f := range res.Failures {
-		if f.Check == "gate.clean_tree" {
-			found = true
-		}
-	}
-	if !found {
+	res = Check(context.Background(), cfg, target(repo, wt, proof, head))
+	if !failuresNamed(res)["gate.clean_tree"] {
 		t.Errorf("dirty worktree: expected gate.clean_tree failure, got %v", res.Error())
 	}
 }
 
 func TestCheck_HeadTested(t *testing.T) {
-	dir, head := setupRepo(t)
+	repo, wt, head := setupRepo(t)
 	cfg := allOn()
 
 	// Proof references HEAD: passes.
-	proof := writeProof(t, dir, head, "")
-	res := Check(context.Background(), cfg, dir, proof, head)
-	for _, f := range res.Failures {
-		if f.Check == "gate.head_tested" {
-			t.Errorf("proof references HEAD: unexpected head_tested failure: %v", f)
-		}
+	proof := writeProof(t, wt, head, "")
+	res := Check(context.Background(), cfg, target(repo, wt, proof, head))
+	if failuresNamed(res)["gate.head_tested"] {
+		t.Errorf("proof references HEAD: unexpected head_tested failure: %v", res.Error())
 	}
 
 	// Proof references a different sha: fails.
-	proof2 := writeProof(t, dir, "deadbeefdeadbeef", "")
-	res = Check(context.Background(), cfg, dir, proof2, head)
-	found := false
-	for _, f := range res.Failures {
-		if f.Check == "gate.head_tested" {
-			found = true
-		}
-	}
-	if !found {
+	proof2 := writeProof(t, wt, "deadbeefdeadbeef", "")
+	res = Check(context.Background(), cfg, target(repo, wt, proof2, head))
+	if !failuresNamed(res)["gate.head_tested"] {
 		t.Errorf("stale proof: expected gate.head_tested failure, got %v", res.Error())
 	}
 }
 
 func TestCheck_ProofSynced(t *testing.T) {
-	dir, head := setupRepo(t)
+	repo, wt, head := setupRepo(t)
 	cfg := allOn()
 
-	// Proof newer than HEAD: passes.
-	proof := writeProof(t, dir, head, "")
-	res := Check(context.Background(), cfg, dir, proof, head)
-	for _, f := range res.Failures {
-		if f.Check == "gate.proof_synced" {
-			t.Errorf("fresh proof: unexpected proof_synced failure: %v", f)
-		}
+	// Proof references HEAD: passes.
+	proof := writeProof(t, wt, head, "")
+	res := Check(context.Background(), cfg, target(repo, wt, proof, head))
+	if failuresNamed(res)["gate.proof_synced"] {
+		t.Errorf("fresh proof: unexpected proof_synced failure: %v", res.Error())
 	}
 
-	// Proof older than HEAD: fails. Set mtime to the past.
-	past := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(proof, past, past); err != nil {
+	// Proof references an earlier commit: fails, whatever its mtime.
+	proof2 := writeProof(t, wt, "deadbeefdeadbeef", "")
+	res = Check(context.Background(), cfg, target(repo, wt, proof2, head))
+	if !failuresNamed(res)["gate.proof_synced"] {
+		t.Errorf("stale proof content: expected gate.proof_synced failure, got %v", res.Error())
+	}
+
+	// A shape.md that does not reference HEAD fails too.
+	proof3 := writeProof(t, wt, head, "")
+	shape := filepath.Join(filepath.Dir(proof3), "shape.md")
+	if err := os.WriteFile(shape, []byte("# Shape\n\nNo commit named here.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res = Check(context.Background(), cfg, dir, proof, head)
-	found := false
-	for _, f := range res.Failures {
-		if f.Check == "gate.proof_synced" {
-			found = true
-		}
+	res = Check(context.Background(), cfg, target(repo, wt, proof3, head))
+	if !failuresNamed(res)["gate.proof_synced"] {
+		t.Errorf("stale shape.md: expected gate.proof_synced failure, got %v", res.Error())
 	}
-	if !found {
-		t.Errorf("stale proof mtime: expected gate.proof_synced failure, got %v", res.Error())
+
+	// A shape.md that references HEAD passes.
+	if err := os.WriteFile(shape, []byte("# Shape\n\nTested at "+head+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = Check(context.Background(), cfg, target(repo, wt, proof3, head))
+	if failuresNamed(res)["gate.proof_synced"] {
+		t.Errorf("synced shape.md: unexpected proof_synced failure: %v", res.Error())
 	}
 }
 
 func TestCheck_RefsExist(t *testing.T) {
-	dir, head := setupRepo(t)
+	repo, wt, head := setupRepo(t)
 	cfg := allOn()
 
 	// Proof references an existing file: passes.
-	proof := writeProof(t, dir, head, "See main.go for details.\n")
-	res := Check(context.Background(), cfg, dir, proof, head)
-	for _, f := range res.Failures {
-		if f.Check == "gate.refs_exist" {
-			t.Errorf("existing ref: unexpected refs_exist failure: %v", f)
-		}
+	proof := writeProof(t, wt, head, "See main.go for details.\n")
+	res := Check(context.Background(), cfg, target(repo, wt, proof, head))
+	if failuresNamed(res)["gate.refs_exist"] {
+		t.Errorf("existing ref: unexpected refs_exist failure: %v", res.Error())
+	}
+
+	// A bare name that lives in a subdirectory: passes.
+	sub := filepath.Join(wt, "cmd", "tool")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "helper.go"), []byte("package tool\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proof = writeProof(t, wt, head, "See helper.go for details.\n")
+	res = Check(context.Background(), cfg, target(repo, wt, proof, head))
+	if failuresNamed(res)["gate.refs_exist"] {
+		t.Errorf("bare name in subdirectory: unexpected refs_exist failure: %v", res.Error())
 	}
 
 	// Proof references a missing file: fails.
-	proof2 := writeProof(t, dir, head, "See missing-file.go for details.\n")
-	res = Check(context.Background(), cfg, dir, proof2, head)
-	found := false
-	for _, f := range res.Failures {
-		if f.Check == "gate.refs_exist" {
-			found = true
-		}
-	}
-	if !found {
+	proof2 := writeProof(t, wt, head, "See missing-file.go for details.\n")
+	res = Check(context.Background(), cfg, target(repo, wt, proof2, head))
+	if !failuresNamed(res)["gate.refs_exist"] {
 		t.Errorf("missing ref: expected gate.refs_exist failure, got %v", res.Error())
+	}
+
+	// A file named inside a fenced code block is not a reference.
+	proof3 := writeProof(t, wt, head, "```sh\necho \"package main\" > ghost.go\n```\n")
+	res = Check(context.Background(), cfg, target(repo, wt, proof3, head))
+	if failuresNamed(res)["gate.refs_exist"] {
+		t.Errorf("code block: unexpected refs_exist failure: %v", res.Error())
+	}
+
+	// An absolute path outside the worktree is skipped.
+	proof4 := writeProof(t, wt, head, "See /nonexistent-dir-xyz/ghost.go for details.\n")
+	res = Check(context.Background(), cfg, target(repo, wt, proof4, head))
+	if failuresNamed(res)["gate.refs_exist"] {
+		t.Errorf("absolute path outside: unexpected refs_exist failure: %v", res.Error())
+	}
+
+	// An absolute path inside the worktree that misses: fails.
+	proof5 := writeProof(t, wt, head, "See "+filepath.Join(wt, "ghost.go")+" for details.\n")
+	res = Check(context.Background(), cfg, target(repo, wt, proof5, head))
+	if !failuresNamed(res)["gate.refs_exist"] {
+		t.Errorf("absolute path inside: expected gate.refs_exist failure, got %v", res.Error())
 	}
 }
 
 func TestCheck_NoSecrets(t *testing.T) {
-	dir, head := setupRepo(t)
+	repo, wt, head := setupRepo(t)
 	cfg := allOn()
-	proof := writeProof(t, dir, head, "")
+	proof := writeProof(t, wt, head, "")
 
-	// Clean diff: passes.
-	res := Check(context.Background(), cfg, dir, proof, head)
-	for _, f := range res.Failures {
-		if f.Check == "gate.no_secrets" {
-			t.Errorf("clean diff: unexpected no_secrets failure: %v", f)
-		}
+	// Clean branch: passes.
+	res := Check(context.Background(), cfg, target(repo, wt, proof, head))
+	if failuresNamed(res)["gate.no_secrets"] {
+		t.Errorf("clean branch: unexpected no_secrets failure: %v", res.Error())
 	}
 
-	// Commit a file with a secret-shaped string, then check the diff.
-	secret := "api_key = \"sk-abcdefghijklmnopqrstuvwxyz1234\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "secret.go"), []byte(secret), 0o644); err != nil {
-		t.Fatal(err)
+	// A secret committed on the task branch: fails. The fixture is built by
+	// concatenation so this test file itself matches no pattern.
+	secret := "api_key = " + "\"sk-" + strings.Repeat("a", 24) + "\"\n"
+	newHead := commitFile(t, wt, "secret.go", secret)
+	proof = writeProof(t, wt, newHead, "")
+	res = Check(context.Background(), cfg, target(repo, wt, proof, newHead))
+	if !failuresNamed(res)["gate.no_secrets"] {
+		t.Errorf("committed secret: expected gate.no_secrets failure, got %v", res.Error())
 	}
-	cmd := exec.Command("git", "add", ".")
-	cmd.Dir = dir
-	cmd.Run()
-	cmd = exec.Command("git", "commit", "-q", "-m", "add secret")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test",
-		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test")
-	cmd.Run()
-	newHead, _ := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
-	newHeadStr := strings.TrimSpace(string(newHead))
+}
 
-	// The diff between the old HEAD and the new HEAD contains the secret.
-	// But checkNoSecrets looks at `git diff HEAD` (uncommitted) which is now
-	// clean. So this test verifies the check does NOT false-positive on a
-	// clean worktree even when history has secrets — the check is about the
-	// uncommitted diff at ready time.
-	res = Check(context.Background(), cfg, dir, proof, newHeadStr)
-	for _, f := range res.Failures {
-		if f.Check == "gate.no_secrets" {
-			t.Errorf("clean worktree after secret commit: unexpected no_secrets failure: %v", f)
-		}
+func TestCheck_NoSecrets_BaseFromRepo(t *testing.T) {
+	repo, wt, _ := setupRepo(t)
+	cfg := allOn()
+
+	// With no Base set, the repo's current branch (main) is the base.
+	secret := "api_key = " + "\"sk-" + strings.Repeat("b", 24) + "\"\n"
+	newHead := commitFile(t, wt, "secret.go", secret)
+	proof := writeProof(t, wt, newHead, "")
+	tg := target(repo, wt, proof, newHead)
+	tg.Base = ""
+	res := Check(context.Background(), cfg, tg)
+	if !failuresNamed(res)["gate.no_secrets"] {
+		t.Errorf("committed secret, base from repo: expected gate.no_secrets failure, got %v", res.Error())
 	}
 }
 
 func TestCheck_NoSecrets_DirtyDiff(t *testing.T) {
-	dir, head := setupRepo(t)
+	repo, wt, head := setupRepo(t)
 	cfg := allOn()
-	proof := writeProof(t, dir, head, "")
+	proof := writeProof(t, wt, head, "")
 
 	// Uncommitted change containing a secret-shaped string.
-	secret := "password = \"supersecretpassword123\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "leak.go"), []byte(secret), 0o644); err != nil {
+	secret := "password = " + "\"" + strings.Repeat("s", 20) + "\"\n"
+	if err := os.WriteFile(filepath.Join(wt, "leak.go"), []byte(secret), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	res := Check(context.Background(), cfg, dir, proof, head)
+	res := Check(context.Background(), cfg, target(repo, wt, proof, head))
 	// clean_tree will also fire; we only care that no_secrets fires too.
-	found := false
-	for _, f := range res.Failures {
-		if f.Check == "gate.no_secrets" {
-			found = true
-		}
-	}
-	if !found {
+	if !failuresNamed(res)["gate.no_secrets"] {
 		t.Errorf("dirty diff with secret: expected gate.no_secrets failure, got %v", res.Error())
 	}
 }
 
 func TestCheck_DisabledGate(t *testing.T) {
-	dir, head := setupRepo(t)
-	proof := writeProof(t, dir, head, "")
+	repo, wt, head := setupRepo(t)
+	proof := writeProof(t, wt, head, "")
 	cfg := allOn()
 	cfg.Gate.On = false
 
 	// Dirty worktree but gate is off: passes.
-	if err := os.WriteFile(filepath.Join(dir, "dirty.txt"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(wt, "dirty.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res := Check(context.Background(), cfg, dir, proof, head)
+	res := Check(context.Background(), cfg, target(repo, wt, proof, head))
 	if !res.OK() {
 		t.Errorf("gate off: expected OK, got %v", res.Error())
 	}
 }
 
 func TestCheck_IndividualToggle(t *testing.T) {
-	dir, head := setupRepo(t)
-	proof := writeProof(t, dir, head, "")
+	repo, wt, head := setupRepo(t)
+	proof := writeProof(t, wt, head, "")
 	cfg := allOn()
 	cfg.Gate.CleanTree = false
 
 	// Dirty worktree but clean_tree is off: passes.
-	if err := os.WriteFile(filepath.Join(dir, "dirty.txt"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(wt, "dirty.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res := Check(context.Background(), cfg, dir, proof, head)
-	for _, f := range res.Failures {
-		if f.Check == "gate.clean_tree" {
-			t.Errorf("clean_tree off: unexpected clean_tree failure: %v", f)
-		}
+	res := Check(context.Background(), cfg, target(repo, wt, proof, head))
+	if failuresNamed(res)["gate.clean_tree"] {
+		t.Errorf("clean_tree off: unexpected clean_tree failure: %v", res.Error())
 	}
 }
 
 func TestCheckNoAmend(t *testing.T) {
-	dir, head := setupRepo(t)
+	_, wt, head := setupRepo(t)
 
 	// Same head: passes.
-	if f := CheckNoAmend(context.Background(), dir, head); f != nil {
+	if f := CheckNoAmend(context.Background(), wt, head); f != nil {
 		t.Errorf("same head: expected nil, got %v", f)
 	}
 
 	// Empty ready head: passes (nothing to compare).
-	if f := CheckNoAmend(context.Background(), dir, ""); f != nil {
+	if f := CheckNoAmend(context.Background(), wt, ""); f != nil {
 		t.Errorf("empty ready head: expected nil, got %v", f)
 	}
 
 	// Different head: fails.
-	if err := os.WriteFile(filepath.Join(dir, "new.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("git", "add", ".")
-	cmd.Dir = dir
-	cmd.Run()
-	cmd = exec.Command("git", "commit", "-q", "-m", "amend")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@test",
-		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@test")
-	cmd.Run()
+	commitFile(t, wt, "new.go", "package main\n")
 
-	f := CheckNoAmend(context.Background(), dir, head)
+	f := CheckNoAmend(context.Background(), wt, head)
 	if f == nil {
 		t.Error("amended head: expected failure, got nil")
 	}
@@ -326,14 +348,14 @@ func TestCheckNoAmend(t *testing.T) {
 }
 
 func TestCheck_EmptyWorktree(t *testing.T) {
-	// No worktree (worked in place): clean_tree and no_secrets skip.
+	// No worktree (worked in place): every check skips.
 	cfg := allOn()
 	dir := t.TempDir()
 	proof := filepath.Join(dir, "proof.md")
 	if err := os.WriteFile(proof, []byte("test"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res := Check(context.Background(), cfg, "", proof, "")
+	res := Check(context.Background(), cfg, Target{Proof: proof})
 	if !res.OK() {
 		t.Errorf("empty worktree: expected OK, got %v", res.Error())
 	}

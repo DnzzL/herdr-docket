@@ -299,8 +299,12 @@ func TestAMergedOrClosedPRNeedsYouWithoutMovingTheTask(t *testing.T) {
 		t.Fatal("branch deleted")
 	}
 
-	// nothing past the merged head: the person can accept the running task
+	// nothing past the merged head: rewind, then say ready again at the
+	// rewound head — the gate refuses an accept while HEAD moved after
+	// ready — and the person can accept
 	e.git(tk.Worktree, "reset", "-q", "--hard", "HEAD~1")
+	e.ok(nil, "reject", id, "rewound")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
 	e.ok(nil, "tick")
 	if tk := e.show(id); tk.NeedsYou == nil || *tk.NeedsYou != "accept" {
 		t.Fatalf("tip == merged head: needs you %v, want accept", tk.NeedsYou)

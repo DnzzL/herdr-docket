@@ -43,6 +43,16 @@ func (r Result) Error() string {
 	return strings.Join(lines, "\n")
 }
 
+// Target is what the checks run against: the task's repo, worktree, proof,
+// and the commits they compare.
+type Target struct {
+	Repo     string // the task's repo; resolves the base branch when Base is empty
+	Worktree string // the task's worktree; "" when the task works in place
+	Proof    string // path to the proof file
+	Head     string // the branch's current commit; "" outside git
+	Base     string // the branch the work merges into; "" when unset
+}
+
 // secretPatterns are the shapes that must never appear in a diff.
 var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(api[_-]?key|secret|password|token)\s*[:=]\s*['"][^'"]{8,}['"]`),
@@ -68,44 +78,45 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// Check runs every enabled pre-ready check against the task's worktree and
-// proof. It returns every failure found; an empty Result means ready may
-// proceed. The caller decides what to do with the failures.
+// Check runs every enabled pre-ready check against the target. It returns
+// every failure found; an empty Result means ready may proceed. The caller
+// decides what to do with the failures.
 //
-// Git-dependent checks (clean_tree, head_tested, proof_synced, no_secrets)
-// are skipped when the worktree is not inside a git repo: a task that works
-// in place outside git has no HEAD to compare against.
-func Check(ctx context.Context, cfg config.Config, worktree, proofPath, head string) Result {
+// Git-dependent checks (clean_tree, no_secrets) are skipped when the
+// worktree is not inside a git repo: a task that works in place outside git
+// has no HEAD to compare against. The HEAD checks run whenever a head is
+// known, which already implies git.
+func Check(ctx context.Context, cfg config.Config, tg Target) Result {
 	var r Result
 	g := cfg.Gate
 	if !g.On {
 		return r
 	}
 
-	inGit := worktree != "" && isGit(ctx, worktree)
+	inGit := tg.Worktree != "" && isGit(ctx, tg.Worktree)
 
 	if g.CleanTree && inGit {
-		if f := checkCleanTree(ctx, worktree); f != nil {
+		if f := checkCleanTree(ctx, tg.Worktree); f != nil {
 			r.Failures = append(r.Failures, *f)
 		}
 	}
-	if g.HeadTested && inGit && head != "" {
-		if f := checkHeadTested(proofPath, head); f != nil {
+	if g.HeadTested && tg.Head != "" {
+		if f := checkHeadTested(tg.Proof, tg.Head); f != nil {
 			r.Failures = append(r.Failures, *f)
 		}
 	}
-	if g.ProofSynced && inGit && head != "" {
-		if f := checkProofSynced(ctx, worktree, proofPath, head); f != nil {
+	if g.ProofSynced && tg.Head != "" {
+		if f := checkProofSynced(tg); f != nil {
 			r.Failures = append(r.Failures, *f)
 		}
 	}
-	if g.RefsExist {
-		if f := checkRefsExist(worktree, proofPath); f != nil {
+	if g.RefsExist && tg.Worktree != "" {
+		if f := checkRefsExist(tg); f != nil {
 			r.Failures = append(r.Failures, *f)
 		}
 	}
 	if g.NoSecrets && inGit {
-		if f := checkNoSecrets(ctx, worktree); f != nil {
+		if f := checkNoSecrets(ctx, tg); f != nil {
 			r.Failures = append(r.Failures, *f)
 		}
 	}
@@ -173,106 +184,204 @@ func checkHeadTested(proofPath, head string) *Failure {
 	return nil
 }
 
-// checkProofSynced fails when proof.md or shape.md was last modified before
-// the HEAD commit, meaning they describe an earlier state.
-func checkProofSynced(ctx context.Context, worktree, proofPath, head string) *Failure {
-	commitTime, err := git(ctx, worktree, "log", "-1", "--format=%ct", head)
-	if err != nil {
-		return &Failure{Check: "gate.proof_synced", Reason: fmt.Sprintf("cannot read HEAD commit time: %v", err)}
-	}
-	var ct int64
-	if _, err := fmt.Sscanf(commitTime, "%d", &ct); err != nil {
-		return &Failure{Check: "gate.proof_synced", Reason: fmt.Sprintf("cannot parse commit time %q", commitTime)}
-	}
-	for _, p := range []string{proofPath, filepath.Join(filepath.Dir(proofPath), "shape.md")} {
-		fi, err := os.Stat(p)
+// checkProofSynced fails when proof.md or shape.md does not reference the
+// current HEAD commit, meaning they describe an earlier state. Content, not
+// mtime: a touched file with stale content still fails, and a file written
+// just before the final commit passes when it names that commit. shape.md is
+// optional; a missing file is skipped.
+func checkProofSynced(tg Target) *Failure {
+	for _, p := range []string{tg.Proof, filepath.Join(filepath.Dir(tg.Proof), "shape.md")} {
+		data, err := os.ReadFile(p)
 		if err != nil {
 			if os.IsNotExist(err) {
-				continue // shape.md is optional
+				continue
 			}
-			return &Failure{Check: "gate.proof_synced", Reason: fmt.Sprintf("cannot stat %s: %v", p, err)}
+			return &Failure{Check: "gate.proof_synced", Reason: fmt.Sprintf("cannot read %s: %v", filepath.Base(p), err)}
 		}
-		if fi.ModTime().Unix() < ct {
+		if !strings.Contains(string(data), tg.Head) && !strings.Contains(string(data), short(tg.Head)) {
 			return &Failure{
 				Check:  "gate.proof_synced",
-				Reason: fmt.Sprintf("%s was last modified before HEAD %s; update it to match", filepath.Base(p), short(head)),
+				Reason: fmt.Sprintf("%s does not reference HEAD %s; update it to match", filepath.Base(p), short(tg.Head)),
 			}
 		}
 	}
 	return nil
 }
 
-// checkRefsExist fails when a file path referenced by the proof does not
-// exist in the worktree.
-func checkRefsExist(worktree, proofPath string) *Failure {
-	data, err := os.ReadFile(proofPath)
+// checkRefsExist fails when a file path referenced by the proof's prose does
+// not exist in the worktree. Fenced code blocks are skipped: commands and
+// test output name files that are not references. A bare file name passes
+// when it exists anywhere in the worktree, not only at its root. An absolute
+// path outside the worktree is skipped: it makes no claim about the worktree.
+func checkRefsExist(tg Target) *Failure {
+	data, err := os.ReadFile(tg.Proof)
 	if err != nil {
 		return &Failure{Check: "gate.refs_exist", Reason: fmt.Sprintf("cannot read proof: %v", err)}
+	}
+	fail := func(m string) *Failure {
+		return &Failure{
+			Check:  "gate.refs_exist",
+			Reason: fmt.Sprintf("proof references %s but it does not exist in the worktree", m),
+		}
 	}
 	// Match paths that look like repo files: word characters, dots, slashes,
 	// dashes, underscores. Skip URLs and bare words.
 	refRe := regexp.MustCompile(`[a-zA-Z0-9_./-]+\.(?:go|md|ts|tsx|js|jsx|py|rb|rs|toml|yaml|yml|json|sh|sql|html|css)`)
 	seen := map[string]bool{}
-	for _, m := range refRe.FindAllString(string(data), -1) {
+	for _, m := range refRe.FindAllString(stripFenced(string(data)), -1) {
 		if seen[m] || strings.Contains(m, "://") {
 			continue
 		}
 		seen[m] = true
-		// Resolve relative to the worktree; skip absolute paths outside it.
-		p := m
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(worktree, p)
-		}
-		if _, err := os.Stat(p); err != nil {
-			return &Failure{
-				Check:  "gate.refs_exist",
-				Reason: fmt.Sprintf("proof references %s but it does not exist in the worktree", m),
+		switch {
+		case filepath.IsAbs(m):
+			if !within(tg.Worktree, m) {
+				continue
+			}
+			if !exists(m) {
+				return fail(m)
+			}
+		case strings.Contains(m, "/"):
+			if !exists(filepath.Join(tg.Worktree, m)) {
+				return fail(m)
+			}
+		default:
+			if !exists(filepath.Join(tg.Worktree, m)) && !findBase(tg.Worktree, m) {
+				return fail(m)
 			}
 		}
 	}
 	return nil
 }
 
-// checkNoSecrets fails when the uncommitted diff or any untracked file
-// contains something that looks like a secret.
-func checkNoSecrets(ctx context.Context, worktree string) *Failure {
-	if worktree == "" {
+// stripFenced drops fenced code blocks: their commands and output name files
+// that are not references.
+func stripFenced(s string) string {
+	var b strings.Builder
+	in := false
+	for _, line := range strings.Split(s, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			in = !in
+			continue
+		}
+		if !in {
+			b.WriteString(line)
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// exists reports whether p stats without error.
+func exists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// within reports whether p lies inside root.
+func within(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// findBase reports whether a file named name exists anywhere under root,
+// skipping .git.
+func findBase(root, name string) bool {
+	found := false
+	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && d.Name() == name {
+			found = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return found
+}
+
+// checkNoSecrets fails when the branch diff (base..HEAD) or the uncommitted
+// changes contain something that looks like a secret. Only added lines are
+// scanned: context lines already live on the base. The base is tg.Base, or
+// the repo's current branch when unset; when neither resolves, the branch
+// diff is skipped and the uncommitted changes are still scanned.
+func checkNoSecrets(ctx context.Context, tg Target) *Failure {
+	repo := tg.Repo
+	if repo == "" {
+		repo = tg.Worktree
+	}
+	base := tg.Base
+	if base == "" {
+		base, _ = git(ctx, repo, "rev-parse", "--abbrev-ref", "HEAD")
+	}
+	if base != "" {
+		if mb, err := git(ctx, tg.Worktree, "merge-base", "HEAD", base); err == nil {
+			if diff, err := git(ctx, tg.Worktree, "diff", "--unified=0", mb+"..HEAD"); err == nil {
+				if m := matchSecret(addedLines(diff)); m != "" {
+					return &Failure{
+						Check:  "gate.no_secrets",
+						Reason: fmt.Sprintf("committed diff %s..HEAD contains a possible secret: %q", base, truncate(m, 40)),
+					}
+				}
+			}
+		}
+	}
+	// Uncommitted changes: the added lines of the diff against HEAD, plus
+	// every untracked file, which git diff does not show.
+	var content strings.Builder
+	if diff, err := git(ctx, tg.Worktree, "diff", "--unified=0", "HEAD"); err == nil {
+		content.WriteString(addedLines(diff))
+	}
+	status, err := git(ctx, tg.Worktree, "status", "--porcelain")
+	if err != nil {
 		return nil
 	}
-	// Tracked changes: the diff between the working tree and HEAD.
-	diff, err := git(ctx, worktree, "diff", "HEAD")
-	if err != nil {
-		diff = ""
-	}
-	// Untracked files: git diff does not show them; read each one.
-	status, err := git(ctx, worktree, "status", "--porcelain")
-	if err != nil {
-		return nil
-	}
-	var untracked strings.Builder
 	for _, line := range strings.Split(status, "\n") {
 		if !strings.HasPrefix(line, "?? ") {
 			continue
 		}
 		p := strings.TrimPrefix(line, "?? ")
-		full := filepath.Join(worktree, p)
+		full := filepath.Join(tg.Worktree, p)
 		if fi, err := os.Stat(full); err == nil && !fi.IsDir() {
 			if data, err := os.ReadFile(full); err == nil {
-				untracked.Write(data)
-				untracked.WriteString("\n")
+				content.Write(data)
+				content.WriteString("\n")
 			}
 		}
 	}
-	content := diff + "\n" + untracked.String()
-	for _, re := range secretPatterns {
-		if m := re.FindString(content); m != "" {
-			return &Failure{
-				Check:  "gate.no_secrets",
-				Reason: fmt.Sprintf("uncommitted changes contain a possible secret: %q", truncate(m, 40)),
-			}
+	if m := matchSecret(content.String()); m != "" {
+		return &Failure{
+			Check:  "gate.no_secrets",
+			Reason: fmt.Sprintf("uncommitted changes contain a possible secret: %q", truncate(m, 40)),
 		}
 	}
 	return nil
+}
+
+// addedLines keeps only the added lines of a diff: what the branch introduces.
+func addedLines(diff string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") {
+			b.WriteString(line[1:])
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// matchSecret returns the first secret-shaped match in content, or "".
+func matchSecret(content string) string {
+	for _, re := range secretPatterns {
+		if m := re.FindString(content); m != "" {
+			return m
+		}
+	}
+	return ""
 }
 
 func short(sha string) string {

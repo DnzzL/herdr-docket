@@ -43,14 +43,19 @@ func (e *env) commit(dir, file, body string) {
 	e.git(dir, "commit", "-q", "-m", file)
 }
 
-// proofIn writes a proof into the task's worktree, as a worker would.
+// proofIn writes a proof into the task's worktree, as a worker would: it
+// names the head it tested, which the freshness gate requires.
 func (e *env) proofIn(worktree string) string {
 	e.t.Helper()
 	p := filepath.Join(worktree, ".docket", "proof.md")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		e.t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("# Done"), 0o644); err != nil {
+	body := "# Done"
+	if out, err := exec.Command("git", "-C", worktree, "rev-parse", "HEAD").Output(); err == nil {
+		body += "\nTested at " + strings.TrimSpace(string(out))
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		e.t.Fatal(err)
 	}
 	return p
@@ -120,6 +125,52 @@ func TestFixGoesToANewWorkerWhenTheOldOneEnded(t *testing.T) {
 	if tk := e.show(id); tk.Terminal != "t3" {
 		t.Fatalf("worker %q, want a new one (t3)", tk.Terminal)
 	}
+}
+
+func TestFreshnessGateBlocksStaleProofDirtyTreeAndAmend(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	p := filepath.Join(tk.Worktree, ".docket", "proof.md")
+
+	// A proof that does not name HEAD: the gate blocks ready, by default.
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("# Done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs, code := e.run(worker(id), "ready", "--proof", p); code == 0 || !strings.Contains(errs, "gate.head_tested") {
+		t.Fatalf("stale proof: exit %d, errs %q", code, errs)
+	}
+	e.wantState(id, "running")
+
+	// A dirty worktree blocks too, naming gate.clean_tree.
+	proof := e.proofIn(tk.Worktree)
+	if err := os.WriteFile(filepath.Join(tk.Worktree, "dirty.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs, code := e.run(worker(id), "ready", "--proof", proof); code == 0 || !strings.Contains(errs, "gate.clean_tree") {
+		t.Fatalf("dirty worktree: exit %d, errs %q", code, errs)
+	}
+	e.wantState(id, "running")
+
+	// A fresh task passes: proof names HEAD, worktree clean.
+	if err := os.Remove(filepath.Join(tk.Worktree, "dirty.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if out := e.ok(worker(id), "ready", "--proof", proof); out != id+" registered: ready, round 0\n" {
+		t.Fatalf("fresh ready: %q", out)
+	}
+
+	// Amending after ready blocks accept, naming gate.no_amend.
+	e.commit(tk.Worktree, "later.txt", "v2")
+	if _, errs, code := e.run(nil, "accept", id); code == 0 || !strings.Contains(errs, "gate.no_amend") {
+		t.Fatalf("amended accept: exit %d, errs %q", code, errs)
+	}
+	e.wantState(id, "ready")
 }
 
 func TestAcceptFastForwardsAndCleansUp(t *testing.T) {

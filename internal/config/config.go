@@ -115,20 +115,17 @@ type Watchdog struct {
 
 // Gate is the pre-ready freshness gate: checks that run when a worker says
 // ready, blocking the transition when one fails. Every check can be toggled
-// independently. CleanTree, ProofSynced, RefsExist and NoSecrets default to
-// on; HeadTested and NoAmend default to off (opt-in): they require the
-// worker to include the HEAD sha in the proof, and they refuse an accept
-// when the branch moved after ready. The gate never auto-fixes: it names
-// the failed check and stops. Git-dependent checks are skipped outside a
-// git repo.
+// independently and defaults to on. The gate never auto-fixes: it names the
+// failed check and stops. Git-dependent checks are skipped outside a git
+// repo.
 type Gate struct {
 	On          bool `toml:"on"`           // master switch: false skips every check
 	CleanTree   bool `toml:"clean_tree"`   // no uncommitted changes in the worktree at ready time
-	HeadTested  bool `toml:"head_tested"`  // the proof references the current HEAD commit (opt-in)
-	ProofSynced bool `toml:"proof_synced"` // proof.md and shape.md were touched at or after the HEAD commit
-	RefsExist   bool `toml:"refs_exist"`   // every file the proof references exists in the worktree
-	NoSecrets   bool `toml:"no_secrets"`   // the diff holds no secret-shaped string
-	NoAmend     bool `toml:"no_amend"`     // HEAD is unchanged between ready and accept (opt-in)
+	HeadTested  bool `toml:"head_tested"`  // the proof references the current HEAD commit
+	ProofSynced bool `toml:"proof_synced"` // proof.md and shape.md reference the current HEAD commit
+	RefsExist   bool `toml:"refs_exist"`   // every file the proof's prose references exists in the worktree
+	NoSecrets   bool `toml:"no_secrets"`   // the branch diff and uncommitted changes hold no secret-shaped string
+	NoAmend     bool `toml:"no_amend"`     // HEAD is unchanged between ready and accept
 }
 
 // Agent is how to start one harness interactively. "{model}" and "{effort}"
@@ -177,7 +174,7 @@ func Default() Config {
 		IdleAfter:     "10m",
 		WorkerTimeout: "2h",
 		Watchdog:      Watchdog{StallAfter: "15m", AutoRestart: false},
-		Gate:          Gate{On: true, CleanTree: true, HeadTested: false, ProofSynced: true, RefsExist: true, NoSecrets: true, NoAmend: false},
+		Gate:          Gate{On: true, CleanTree: true, HeadTested: true, ProofSynced: true, RefsExist: true, NoSecrets: true, NoAmend: true},
 		Captain:       Role{Agent: "claude", Model: "sonnet", Effort: "low"},
 		Autopilot:     Autopilot{Every: "60m", Rules: Rules},
 		Review:        Review{On: true, Rounds: 5, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high", Timeout: "30m"},

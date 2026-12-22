@@ -840,7 +840,8 @@ func (c *cmd) ready(ctx context.Context, args []string) error {
 		return err
 	}
 	head := a.Head(ctx, t)
-	if res := gate.Check(ctx, cfg, t.Worktree, p, head); !res.OK() {
+	tg := gate.Target{Repo: t.Repo, Worktree: t.Worktree, Proof: p, Head: head, Base: t.Base}
+	if res := gate.Check(ctx, cfg, tg); !res.OK() {
 		return fmt.Errorf("ready: freshness gate failed:\n%s", res.Error())
 	}
 	_, err = c.mutate(ctx, id, func(t task.Task) (task.Task, error) { return t.Finish(p) })
