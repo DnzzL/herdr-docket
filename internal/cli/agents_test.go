@@ -57,6 +57,12 @@ func TestAgentsListsModelsAndEfforts(t *testing.T) {
 	if vibe.Model || len(vibe.Efforts) != 0 {
 		t.Errorf("vibe takes neither model nor effort: %+v", vibe)
 	}
+	piModels := "," + strings.Join(agents[got["pi"]].Models, ",") + ","
+	for _, want := range []string{"mistral-5-flash", "nano"} {
+		if !strings.Contains(piModels, ","+want+",") {
+			t.Errorf("pi models lack %q: %+v", want, agents[got["pi"]].Models)
+		}
+	}
 }
 
 // claudeBlock restates the default claude agent: mentioning [agents.claude]
