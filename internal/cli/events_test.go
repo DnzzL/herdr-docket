@@ -395,3 +395,183 @@ func TestEventsOnlyKeepsTheNamedTargets(t *testing.T) {
 		t.Fatalf("unknown state: exit %d, %q", code, errs)
 	}
 }
+
+// A worker session with no progress and no child processes is flagged idle
+// once watchdog.stall_after passes. The flag surfaces as "needs you: idle",
+// an event, and a notification — the task stays running, never failed.
+func TestWatchdogFlagsAStalledWorker(t *testing.T) {
+	e := newEnv(t)
+	e.config("[watchdog]\nstall_after = \"0s\"\n")
+	id := e.add("x", "--start", "auto")
+
+	// First tick: sets the watchdog baseline, no flag yet
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("first tick: needs you %q", *tk.NeedsYou)
+	}
+
+	// Second tick: no progress, no children, stall_after=0s → flagged
+	e.ok(nil, "tick")
+	tk := e.show(id)
+	if tk.State != "running" || tk.NeedsYou == nil || *tk.NeedsYou != "idle" {
+		t.Fatalf("got %+v, want running, needs you idle", tk)
+	}
+	if got := e.events(); !strings.HasPrefix(got[len(got)-1], "FP-1 running→idle r0 watchdog: stall") {
+		t.Fatalf("events: %v", got)
+	}
+	if !strings.Contains(e.read("notified"), "FP-1 watchdog: stall") {
+		t.Errorf("not notified: %q", e.read("notified"))
+	}
+
+	// A second tick must not repeat the event
+	n := len(e.events())
+	e.ok(nil, "tick")
+	if len(e.events()) != n {
+		t.Error("a second tick must not repeat the event")
+	}
+
+	// Progress (worker speaks): the idle flag clears
+	e.ok(worker(id), "status", "still working")
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("after status: needs you %q", *tk.NeedsYou)
+	}
+}
+
+// A progressing session — the agent state changes between ticks — is never
+// flagged, even past the stall threshold.
+func TestWatchdogDoesNotFlagAProgressingSession(t *testing.T) {
+	e := newEnv(t)
+	e.config("[watchdog]\nstall_after = \"0s\"\n")
+	id := e.add("x", "--start", "auto")
+
+	// First tick: baseline (agent idle)
+	e.ok(nil, "tick")
+
+	// Agent starts working: signature changes → progress
+	writeFile(e.hc, "busy-t1")
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("agent working: needs you %q", *tk.NeedsYou)
+	}
+
+	// Agent goes back to idle: signature changes again → progress
+	os.Remove(filepath.Join(e.hc, "busy-t1"))
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("agent idle again: needs you %q", *tk.NeedsYou)
+	}
+}
+
+// A session with child processes running in the worktree (a build, a test
+// suite) is never flagged as stalled, even with no other progress.
+func TestWatchdogDoesNotFlagWhenChildProcessesRun(t *testing.T) {
+	e := newEnv(t)
+	e.config("[watchdog]\nstall_after = \"0s\"\n")
+	e.gitRepo()
+	id := e.add("x", "--start", "auto")
+	tk := e.show(id)
+
+	// Start a long-running process in the worktree: a build stand-in
+	cmd := exec.Command("sleep", "30")
+	cmd.Dir = tk.Worktree
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill()
+
+	// First tick: baseline
+	e.ok(nil, "tick")
+	// Second tick: no signature change, but child process runs → not stalled
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("child process running: needs you %q", *tk.NeedsYou)
+	}
+}
+
+// The worker.timeout setting caps a session's wall-clock budget. Past it, the
+// task is flagged idle (timeout), not failed. The threshold is configurable.
+func TestWatchdogWorkerTimeoutIsConfigurable(t *testing.T) {
+	e := newEnv(t)
+	// Default 2h: a fresh session is nowhere near it
+	id := e.add("x", "--start", "auto")
+	e.ok(nil, "tick")
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("default timeout: needs you %q", *tk.NeedsYou)
+	}
+
+	// Set worker.timeout to 0s via docket settings: the session is immediately over budget
+	e.ok(nil, "settings", "set", "worker.timeout", "0s", "--repo", e.repo)
+	// The config change alters the signature (different timeout → same sig actually,
+	// but SessionStart was set on an earlier tick). Next tick flags it.
+	e.ok(nil, "tick")
+	tk := e.show(id)
+	if tk.State != "running" || tk.NeedsYou == nil || *tk.NeedsYou != "idle" {
+		t.Fatalf("got %+v, want running, needs you idle", tk)
+	}
+	if got := e.events(); !strings.Contains(got[len(got)-1], "watchdog: timeout") {
+		t.Fatalf("events: %v", got)
+	}
+}
+
+// review.timeout caps a review session. A review past its budget is flagged.
+func TestWatchdogReviewTimeout(t *testing.T) {
+	e := newEnv(t)
+	e.config("[review]\ntimeout = \"0s\"\n[watchdog]\nstall_after = \"1h\"\n")
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	e.wantState(id, "review")
+
+	// First tick in review: sets baseline
+	e.ok(nil, "tick")
+	if tk := e.show(id); tk.NeedsYou != nil {
+		t.Fatalf("first review tick: needs you %q", *tk.NeedsYou)
+	}
+
+	// Second tick: session start was set on the first tick, timeout=0s already passed
+	// But the signature hasn't changed and stall_after=1h hasn't passed.
+	// The timeout check uses SessionStart which was set on the first tick.
+	// With timeout=0s, now.Sub(sessionStart) >= 0 is always true.
+	e.ok(nil, "tick")
+	tk := e.show(id)
+	if tk.State != "review" || tk.NeedsYou == nil || *tk.NeedsYou != "idle" {
+		t.Fatalf("got %+v, want review, needs you idle", tk)
+	}
+	if got := e.events(); !strings.Contains(got[len(got)-1], "watchdog: timeout") {
+		t.Fatalf("events: %v", got)
+	}
+}
+
+// watchdog.auto_restart restarts a stalled review: the old reviewer is killed
+// and a fresh one started. The task stays in review — never accepted, merged
+// or marked done.
+func TestWatchdogAutoRestartStalledReview(t *testing.T) {
+	e := newEnv(t)
+	e.config("[watchdog]\nstall_after = \"0s\"\nauto_restart = true\n[review]\ntimeout = \"1h\"\n")
+	id := e.add("x", "--start", "auto")
+	e.ok(worker(id), "ready", "--proof", e.proof())
+	tk := e.show(id)
+	oldReviewer := tk.Reviewer
+	e.wantState(id, "review")
+
+	// First tick: baseline
+	e.ok(nil, "tick")
+	// Second tick: stalled (no progress, no children, stall_after=0s) → flag + restart
+	e.ok(nil, "tick")
+
+	tk = e.show(id)
+	if tk.State != "review" {
+		t.Fatalf("state %q, want review (never accepted/merged/done)", tk.State)
+	}
+	if tk.Reviewer == oldReviewer {
+		t.Fatal("reviewer was not restarted")
+	}
+	if tk.NeedsYou != nil {
+		t.Fatalf("after restart: needs you %q (restart clears the idle flag)", *tk.NeedsYou)
+	}
+	if log := e.hcLog(); !strings.Contains(log, "kill "+oldReviewer) {
+		t.Fatalf("old reviewer not killed:\n%s", log)
+	}
+}
+

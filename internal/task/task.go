@@ -130,8 +130,12 @@ type Task struct {
 	Reviewer  string    `json:"reviewer"`   // the current reviewer's terminal
 	After     []string  `json:"after"`      // tasks that must be done before this one starts
 	Status    string    `json:"status"`     // always about the current state: each move rewrites it
-	Idle      bool      `json:"idle"`       // running, but its worker has been idle for idle_after
-	IdleSince string    `json:"idle_since"` // when tick first saw the worker idle
+	Idle      bool   `json:"idle"`       // running, but its worker has been idle for idle_after
+	IdleSince string `json:"idle_since"` // when tick first saw the worker idle
+	// Watchdog fields: set by watchStall in cli.go, never by a transition.
+	SessionStart string `json:"session_start,omitempty"` // when the current agent session began
+	LastProgress string `json:"last_progress,omitempty"` // last observed progress timestamp
+	WatchSig     string `json:"watch_sig,omitempty"`     // signature of last observed state
 	Proof     string    `json:"proof"`
 	Findings  []Finding `json:"findings"`
 	Feedback  []string  `json:"feedback"`
@@ -168,7 +172,7 @@ func (t Task) NeedsYou() string {
 		return "accept"
 	case Failed:
 		return "failed"
-	case Running:
+	case Running, Review:
 		if strings.HasPrefix(t.Status, AskPrefix) {
 			return "reply"
 		}
@@ -193,6 +197,7 @@ func refuse(t Task, what string) error {
 // never outlive the state they were about.
 func (t Task) move(to State, status string) Task {
 	t.State, t.Status, t.Idle, t.IdleSince, t.PRState = to, status, false, "", ""
+	t.SessionStart, t.LastProgress, t.WatchSig = "", "", ""
 	return t
 }
 
@@ -222,6 +227,7 @@ func (t Task) SetStatus(msg string) (Task, error) {
 		return t, refuse(t, "status")
 	}
 	t.Status, t.Idle, t.IdleSince = msg, false, "" // it is working: it just spoke
+	t.LastProgress, t.WatchSig = "", ""            // progress: reset watchdog tracking
 	return t, nil
 }
 

@@ -24,20 +24,22 @@ import (
 var automationNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 type Config struct {
-	MaxRunning int                       `toml:"max_running"`
-	Worktrees  string                    `toml:"worktrees"`  // where task worktrees go
-	PR         bool                      `toml:"pr"`         // a GitHub pull request per task, merged on accept
-	Merge      string                    `toml:"merge"`      // ask | checks | auto
-	IdleAfter  string                    `toml:"idle_after"` // a Go duration: how long an idle worker may sit on a running task
-	Captain    Role                      `toml:"captain"`
-	Autopilot  Autopilot                 `toml:"autopilot"`
-	Worker     Role                      `toml:"worker"`
-	Review     Review                    `toml:"review"`
-	Task       Task                      `toml:"task"`
-	Accept     Accept                    `toml:"accept"`
-	Agents     map[string]Agent          `toml:"agents"`
-	Notify     Notify                    `toml:"notify"`
-	Repos      map[string]toml.Primitive `toml:"repos"`
+	MaxRunning    int                       `toml:"max_running"`
+	Worktrees     string                    `toml:"worktrees"`      // where task worktrees go
+	PR            bool                      `toml:"pr"`             // a GitHub pull request per task, merged on accept
+	Merge         string                    `toml:"merge"`          // ask | checks | auto
+	IdleAfter     string                    `toml:"idle_after"`     // a Go duration: how long an idle worker may sit on a running task
+	WorkerTimeout string                    `toml:"worker_timeout"` // a Go duration: wall-clock budget for one worker session
+	Captain       Role                      `toml:"captain"`
+	Autopilot     Autopilot                 `toml:"autopilot"`
+	Worker        Role                      `toml:"worker"`
+	Review        Review                    `toml:"review"`
+	Task          Task                      `toml:"task"`
+	Accept        Accept                    `toml:"accept"`
+	Watchdog      Watchdog                  `toml:"watchdog"`
+	Agents        map[string]Agent          `toml:"agents"`
+	Notify        Notify                    `toml:"notify"`
+	Repos         map[string]toml.Primitive `toml:"repos"`
 	// Automations are machine-file only: never a docket settings key, never a
 	// [repos."…"] override, never read from a repo.
 	Automations map[string]Automation `toml:"automations"`
@@ -98,7 +100,16 @@ type Review struct {
 	Agent   string   `toml:"agent"`
 	Model   string   `toml:"model"`
 	Effort  string   `toml:"effort"`
-	Rules   string   `toml:"rules"` // what every reviewer checks besides the task
+	Rules   string   `toml:"rules"`   // what every reviewer checks besides the task
+	Timeout string   `toml:"timeout"` // a Go duration: wall-clock budget for one review session
+}
+
+// Watchdog detects no-progress stalls in worker and reviewer sessions. Stall
+// detection requires absence of progress — child processes running in the
+// worktree (a build, a test suite) mean work is happening, never a stall.
+type Watchdog struct {
+	StallAfter  string `toml:"stall_after"`  // a Go duration: no progress for this long flags the task idle
+	AutoRestart bool   `toml:"auto_restart"` // restart a stalled review session; never accepts, merges or marks done
 }
 
 // Agent is how to start one harness interactively. "{model}" and "{effort}"
@@ -139,15 +150,17 @@ type Automation struct {
 
 func Default() Config {
 	return Config{
-		MaxRunning: 4,
-		Worktrees:  "~/.herdr/worktrees",
-		Worker:     Role{Agent: "claude", Model: "sonnet", Effort: "medium"},
-		Merge:      "ask",
-		Accept:     Accept{CheckTimeout: "10m"},
-		IdleAfter:  "10m",
-		Captain:    Role{Agent: "claude", Model: "sonnet", Effort: "low"},
-		Autopilot:  Autopilot{Every: "60m", Rules: Rules},
-		Review:     Review{On: true, Rounds: 5, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high"},
+		MaxRunning:    4,
+		Worktrees:     "~/.herdr/worktrees",
+		Worker:        Role{Agent: "claude", Model: "sonnet", Effort: "medium"},
+		Merge:         "ask",
+		Accept:        Accept{CheckTimeout: "10m"},
+		IdleAfter:     "10m",
+		WorkerTimeout: "2h",
+		Watchdog:      Watchdog{StallAfter: "15m", AutoRestart: false},
+		Captain:       Role{Agent: "claude", Model: "sonnet", Effort: "low"},
+		Autopilot:     Autopilot{Every: "60m", Rules: Rules},
+		Review:        Review{On: true, Rounds: 5, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high", Timeout: "30m"},
 		Agents: map[string]Agent{
 			"claude": {Command: []string{"claude", "--model", "{model}", "--effort", "{effort}"}, Models: []string{"opus", "sonnet", "haiku", "fable"}, Provider: "anthropic"},
 			"pi":     {Command: []string{"pi", "--model", "{model}", "--thinking", "{effort}"}, Models: []string{"mistral-large-latest", "mistral-small-latest", "codestral-latest", "magistral-medium-latest"}, Provider: "mistral"}, // multi-provider CLI: mistral default, override [agents.pi] provider/models for your setup
@@ -261,6 +274,15 @@ func (c Config) validate() error {
 	}
 	if d, err := time.ParseDuration(c.IdleAfter); err != nil || d < 0 {
 		errs = append(errs, fmt.Errorf("idle_after: %q is not a duration like 10m", c.IdleAfter))
+	}
+	if d, err := time.ParseDuration(c.WorkerTimeout); err != nil || d < 0 {
+		errs = append(errs, fmt.Errorf("worker.timeout: %q is not a duration like 2h", c.WorkerTimeout))
+	}
+	if d, err := time.ParseDuration(c.Review.Timeout); err != nil || d < 0 {
+		errs = append(errs, fmt.Errorf("review.timeout: %q is not a duration like 30m", c.Review.Timeout))
+	}
+	if d, err := time.ParseDuration(c.Watchdog.StallAfter); err != nil || d < 0 {
+		errs = append(errs, fmt.Errorf("watchdog.stall_after: %q is not a duration like 15m", c.Watchdog.StallAfter))
 	}
 	for _, e := range []string{c.Worker.Effort, c.Review.Effort, c.Captain.Effort} {
 		if e != "" && !slices.Contains(Efforts, e) {

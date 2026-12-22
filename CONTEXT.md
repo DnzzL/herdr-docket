@@ -120,3 +120,14 @@ automation feeds) stays English. _Avoid_: translation, i18n
 **Merge**:
 What happens to a ready task: ask (the person accepts), checks (it is accepted
 once its pull request checks pass) or auto (it is accepted at once).
+
+**Watchdog**:
+The liveness check in `tick` that flags a worker or reviewer session making no
+progress. Progress is any observable change: a commit, a file edit, a status-update, an agent-state change, a child process started or finished in the
+worktree. A **stall** is the absence of progress for `watchdog.stall_after`
+with no child process running — a build or test suite in the worktree is never
+a stall. A **timeout** is wall-clock only: the session exceeded `review.timeout`
+or `worker.timeout`. Both flag the task idle (`needs you: idle`); neither
+accepts, merges, fails or marks done. `watchdog.auto_restart` restarts a
+stalled review — the review runs again, nothing is accepted.
+_Avoid_: heartbeat, health check, kill switch

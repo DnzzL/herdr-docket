@@ -76,6 +76,10 @@ var keys = map[string]key{
 	"review.rules":         str(func(c *Config) *string { return &c.Review.Rules }),
 	"autopilot.rules":      str(func(c *Config) *string { return &c.Autopilot.Rules }),
 	"idle_after":           str(func(c *Config) *string { return &c.IdleAfter }),
+	"worker.timeout":       str(func(c *Config) *string { return &c.WorkerTimeout }),
+	"review.timeout":       str(func(c *Config) *string { return &c.Review.Timeout }),
+	"watchdog.stall_after": str(func(c *Config) *string { return &c.Watchdog.StallAfter }),
+	"watchdog.auto_restart": flag(func(c *Config) *bool { return &c.Watchdog.AutoRestart }),
 	"review.must_fix": {
 		get: func(c Config) string { return strings.Join(c.Review.MustFix, ",") },
 		set: func(c *Config, v string) error {

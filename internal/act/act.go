@@ -416,6 +416,41 @@ func (a Act) Agent(ctx context.Context, addr string) (alive bool, agent string, 
 	return r.State == "live", agent, nil
 }
 
+// HasChildren reports whether any process runs with its working directory in
+// the task's worktree: a build, a test suite, a dev server. Their presence
+// means work is happening, so the watchdog must not flag a stall.
+func (a Act) HasChildren(ctx context.Context, worktree string) bool {
+	if worktree == "" {
+		return false
+	}
+	return len(processesIn(ctx, worktree)) > 0
+}
+
+// ProgressSig computes a signature of the task's observable state. Any change
+// between two ticks means progress: a new commit, a file edit, a status update,
+// an agent state change, a child process started or finished. The watchdog
+// flags a stall only when the signature is unchanged and no child process runs.
+func (a Act) ProgressSig(ctx context.Context, t task.Task, agentState string) string {
+	var b strings.Builder
+	b.WriteString(string(t.State))
+	b.WriteString("\x00")
+	b.WriteString(agentState)
+	b.WriteString("\x00")
+	b.WriteString(a.Head(ctx, t))
+	b.WriteString("\x00")
+	if t.Worktree != "" {
+		st, _ := git(ctx, t.Worktree, "status", "--porcelain")
+		h := sha1.Sum([]byte(st))
+		fmt.Fprintf(&b, "%x", h)
+	}
+	b.WriteString("\x00")
+	fmt.Fprintf(&b, "%d", len(processesIn(ctx, t.Worktree)))
+	b.WriteString("\x00")
+	h := sha1.Sum([]byte(t.Status))
+	fmt.Fprintf(&b, "%x", h)
+	return b.String()
+}
+
 // Checks reads the task's pull request checks: "pass" (all passed or none
 // exist), "fail" with the failed names, or "pending".
 func (a Act) Checks(ctx context.Context, t task.Task) (string, []string, error) {

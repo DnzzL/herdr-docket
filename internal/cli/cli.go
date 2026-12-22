@@ -929,6 +929,7 @@ func (c *cmd) tick(ctx context.Context, args []string) error {
 				if t.State == task.Running {
 					errs = append(errs, c.watchIdle(ctx, a, t.ID, agent == "idle" || agent == "done"))
 				}
+				errs = append(errs, c.watchStall(ctx, a, t, agent))
 				continue
 			}
 		}
@@ -996,6 +997,142 @@ func (c *cmd) watchIdle(ctx context.Context, a act.Act, id string, idle bool) er
 	if flagged != nil && err == nil {
 		c.markWake(ctx, flagged.Repo, flagged.ID+" idle")
 		c.notify(ctx, a, *flagged, "worker idle: "+flagged.Status)
+	}
+	return err
+}
+
+// watchDecision is the pure watchdog verdict for one tick: what to update on
+// the task, whether to flag it idle, and whether to restart a stalled review.
+type watchDecision struct {
+	sessionStart string // new SessionStart; "" keeps the current value
+	lastProgress string // new LastProgress; "" keeps the current value
+	watchSig     string // new WatchSig; "" keeps the current value
+	clearIdle    bool   // progress detected: clear a previous idle flag
+	flag         bool   // flag the task idle (stall or timeout)
+	reason       string // "stall" or "timeout"
+	restart      bool   // auto-restart a stalled review session
+}
+
+// stallDecision is the watchdog's pure logic, table-tested. Progress is any
+// change in the observable signature: a commit, a file edit, a status update,
+// an agent state change, a child process started or finished. A stall requires
+// absence of progress AND no child process in the worktree — a running build
+// or test suite is never a stall. A timeout is wall-clock only: the session
+// exceeded its budget (review.timeout or worker.timeout), flagged not killed.
+// The watchdog never accepts, merges or marks done.
+func stallDecision(t task.Task, sig string, hasChildren bool, cfg config.Config, now time.Time) watchDecision {
+	var d watchDecision
+	nowStr := now.UTC().Format(time.RFC3339)
+
+	// First observation, or the task changed state since the last tick:
+	// a new agent session begins, so reset all watchdog tracking.
+	oldState := ""
+	if t.WatchSig != "" {
+		oldState = strings.SplitN(t.WatchSig, "\x00", 2)[0]
+	}
+	if t.WatchSig == "" || oldState != string(t.State) {
+		d.sessionStart, d.lastProgress, d.watchSig = nowStr, nowStr, sig
+		return d
+	}
+
+	// Signature changed: progress. Reset the stall clock, clear any idle flag.
+	if sig != t.WatchSig {
+		d.lastProgress, d.watchSig = nowStr, sig
+		d.clearIdle = true
+		return d
+	}
+
+	// No progress since the last tick. Check stall and timeout.
+	stallAfter, _ := time.ParseDuration(cfg.Watchdog.StallAfter)
+	lastProgress, errLP := time.Parse(time.RFC3339, t.LastProgress)
+	sessionStart, errSS := time.Parse(time.RFC3339, t.SessionStart)
+	if errLP != nil || errSS != nil {
+		// Timestamps missing (should not happen: they are set together with
+		// WatchSig): treat as just started, no stall, no timeout.
+		return d
+	}
+
+	stalled := !hasChildren && now.Sub(lastProgress) >= stallAfter
+
+	var timeout time.Duration
+	if t.State == task.Review {
+		timeout, _ = time.ParseDuration(cfg.Review.Timeout)
+	} else {
+		timeout, _ = time.ParseDuration(cfg.WorkerTimeout)
+	}
+	timedOut := now.Sub(sessionStart) >= timeout
+
+	if (stalled || timedOut) && !t.Idle {
+		d.flag = true
+		if timedOut {
+			d.reason = "timeout"
+		} else {
+			d.reason = "stall"
+		}
+		d.restart = stalled && t.State == task.Review && cfg.Watchdog.AutoRestart
+	}
+	return d
+}
+
+// watchStall tracks an active task's liveness: it flags the task idle when a
+// stall (no progress, no child processes) exceeds watchdog.stall_after, or
+// when the session exceeds review.timeout / worker.timeout. It never accepts,
+// merges or marks done. With watchdog.auto_restart, a stalled review is
+// restarted — the review runs again, nothing is accepted.
+func (c *cmd) watchStall(ctx context.Context, a act.Act, t task.Task, agentState string) error {
+	sig := a.ProgressSig(ctx, t, agentState)
+	hasChildren := a.HasChildren(ctx, t.Worktree)
+	now := time.Now()
+
+	var flagged *task.Task
+	var decision watchDecision
+	err := c.st.Do(ctx, func(x *store.Tx) error {
+		current, err := x.Get(t.ID)
+		if err != nil || !current.Active() {
+			return err
+		}
+		decision = stallDecision(current, sig, hasChildren, a.Cfg, now)
+		if decision.sessionStart != "" {
+			current.SessionStart = decision.sessionStart
+		}
+		if decision.lastProgress != "" {
+			current.LastProgress = decision.lastProgress
+		}
+		if decision.watchSig != "" {
+			current.WatchSig = decision.watchSig
+		}
+		if decision.clearIdle {
+			current.Idle, current.IdleSince = false, ""
+		}
+		if decision.flag {
+			current.Idle = true
+			current.IdleSince = x.Now()
+			flagged = &current
+			lastProgress, _ := time.Parse(time.RFC3339, current.LastProgress)
+			err = x.AddEvent(task.Event{Repo: current.Repo, Task: current.ID, From: string(current.State), To: "idle", Round: current.Round,
+				Reason: fmt.Sprintf("watchdog: %s, no progress for %s", decision.reason, now.Sub(lastProgress).Round(time.Second))})
+			if err != nil {
+				return err
+			}
+		}
+		return x.Put(current)
+	})
+	if flagged != nil && err == nil {
+		c.markWake(ctx, flagged.Repo, flagged.ID+" idle")
+		c.notify(ctx, a, *flagged, "watchdog: "+decision.reason)
+		if decision.restart {
+			// Kill the stalled reviewer and start a fresh one. The review runs
+			// again; nothing is accepted, merged or marked done.
+			a.Kill(ctx, flagged.Reviewer)
+			if nt, rerr := a.StartReviewer(ctx, *flagged); rerr == nil {
+				c.mutate(ctx, flagged.ID, func(t task.Task) (task.Task, error) {
+					t.Reviewer = nt.Reviewer
+					t.Idle, t.IdleSince = false, ""
+					t.SessionStart, t.LastProgress, t.WatchSig = "", "", ""
+					return t, nil
+				})
+			}
+		}
 	}
 	return err
 }
