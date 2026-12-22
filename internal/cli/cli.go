@@ -505,15 +505,12 @@ func (c *cmd) notify(ctx context.Context, a act.Act, t task.Task, what string) {
 }
 
 // notifyReady tells the person a task became ready, through notify.command.
-// The headline comes from notify.ready_format, with {id}, {title} and {repo}
-// replaced; the task's title rides as $DOCKET_MSG. A failure is reported,
-// not fatal.
+// The headline is notify.ready_format with {id}, {title} and {repo} replaced
+// (its default: config.DefaultReadyFormat; an explicitly empty format yields
+// an empty headline); the task's title rides as $DOCKET_MSG. A failure is
+// reported, not fatal.
 func (c *cmd) notifyReady(ctx context.Context, a act.Act, t task.Task) {
-	format := a.Cfg.Notify.ReadyFormat
-	if format == "" {
-		format = "{id} ready to accept: {title} ({repo})"
-	}
-	title := strings.NewReplacer("{id}", t.ID, "{title}", t.Title, "{repo}", t.Repo).Replace(format)
+	title := strings.NewReplacer("{id}", t.ID, "{title}", t.Title, "{repo}", t.Repo).Replace(a.Cfg.Notify.ReadyFormat)
 	if err := a.Notify(ctx, title, t.Title); err != nil {
 		fmt.Fprintf(c.warn, "docket: %s: %v\n", t.ID, err)
 	}

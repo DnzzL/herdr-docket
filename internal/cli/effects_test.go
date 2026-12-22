@@ -881,3 +881,18 @@ func TestReadyNotificationCustomFormat(t *testing.T) {
 		t.Fatalf("custom format not applied, got %q, want substring %q", n, want)
 	}
 }
+
+func TestReadyNotificationEmptyFormatStaysEmpty(t *testing.T) {
+	e := newEnv(t)
+	e.gitRepo()
+	e.ok(nil, "settings", "set", "notify.ready_format", "", "--everywhere")
+	id := e.add("x", "--start", "auto", "--review", "off")
+	tk := e.show(id)
+	e.commit(tk.Worktree, "feature.txt", "done")
+	e.ok(worker(id), "ready", "--proof", e.proofIn(tk.Worktree))
+
+	// An explicitly empty format yields an empty headline, not the default.
+	if n := e.read("notified"); n != "\n" {
+		t.Fatalf("empty format must not fall back to the default, got %q", n)
+	}
+}

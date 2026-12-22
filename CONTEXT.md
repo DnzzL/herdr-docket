@@ -154,10 +154,14 @@ _Avoid_: lint, CI, pre-commit hook
 **Notify**:
 The one-line message docket sends the person through `notify.command` (a
 shell command run with `$DOCKET_TITLE` and `$DOCKET_MSG` in its environment,
-never in the command text). It fires on state transitions that need the
-person: a task becoming ready (`notify.ready`, on by default, its headline
-shaped by `notify.ready_format` with `{id}`, `{title}` and `{repo}`
-replaced), a task failed, a worker idle, a watchdog decision, open must-fix
-findings past the round cap. A notify failure is reported on stderr, never
-fatal; it never accepts, merges or moves a task. _Avoid_: alert, push,
-webhook
+never in the command text). It fires when something needs the person: a task
+becoming ready (`notify.ready`, on by default, its headline shaped by
+`notify.ready_format` with `{id}`, `{title}` and `{repo}` replaced; with
+`merge = auto` the transition auto-accepts instead and only an auto-merge
+failure notifies; with open must-fix findings past the round cap the
+must-fix message fires instead of the ready headline), a task failed, a
+worker idle, a watchdog decision (including a skipped restart), a pull
+request merged, newer or closed, an automation command failed. The person
+can also fire one by hand with `docket notify "<one line>"`. A notify
+failure is reported on stderr, never fatal; it never accepts, merges or
+moves a task. _Avoid_: alert, push, webhook

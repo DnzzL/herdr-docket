@@ -150,6 +150,10 @@ var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 // Ready and ReadyFormat govern the one-line notification when a task becomes
 // ready: Ready is the master switch, ReadyFormat shapes $DOCKET_TITLE with
 // {id}, {title} and {repo} replaced.
+// DefaultReadyFormat is the ready notification's headline when
+// notify.ready_format is unset: {id}, {title} and {repo} are replaced.
+const DefaultReadyFormat = "{id} ready to accept: {title} ({repo})"
+
 type Notify struct {
 	Command     string `toml:"command"`
 	Ready       bool   `toml:"ready"`        // notify when a task becomes ready
@@ -192,7 +196,7 @@ func Default() Config {
 		Notify: Notify{
 			Command:     `osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")'`,
 			Ready:       true,
-			ReadyFormat: "{id} ready to accept: {title} ({repo})",
+			ReadyFormat: DefaultReadyFormat,
 		},
 	}
 }
