@@ -165,8 +165,9 @@ func TestModelsAgentFilterAndErrors(t *testing.T) {
 	if marked != 1 || plain != 1 {
 		t.Fatalf("marks: marked=%d plain=%d:\n%s", marked, plain, out)
 	}
-	if _, errs, code := e.run(catVars(srv), "models", "--agent", "pi"); code == 0 || !strings.Contains(errs, "pi") || !strings.Contains(errs, "provider") {
-		t.Fatalf("pi has no provider: exit %d %q", code, errs)
+	// pi now has a default provider (mistral): --agent pi lists its catalog
+	if out := e.ok(catVars(srv), "models", "--agent", "pi"); !strings.Contains(out, "mistral — Mistral") {
+		t.Fatalf("pi models --agent pi must list mistral:\n%s", out)
 	}
 	if _, errs, code := e.run(catVars(srv), "models", "--agent", "nope"); code == 0 || !strings.Contains(errs, "nope") {
 		t.Fatalf("unknown agent: exit %d %q", code, errs)

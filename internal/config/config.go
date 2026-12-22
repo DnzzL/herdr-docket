@@ -150,7 +150,7 @@ func Default() Config {
 		Review:     Review{On: true, Rounds: 5, MustFix: []string{"blocker", "major"}, Agent: "claude", Model: "opus", Effort: "high"},
 		Agents: map[string]Agent{
 			"claude": {Command: []string{"claude", "--model", "{model}", "--effort", "{effort}"}, Models: []string{"opus", "sonnet", "haiku", "fable"}, Provider: "anthropic"},
-			"pi":     {Command: []string{"pi", "--model", "{model}", "--thinking", "{effort}"}}, // multi-provider CLI: no default provider, set [agents.pi] provider yourself
+			"pi":     {Command: []string{"pi", "--model", "{model}", "--thinking", "{effort}"}, Models: []string{"mistral-large-latest", "mistral-small-latest", "codestral-latest", "magistral-medium-latest"}, Provider: "mistral"}, // multi-provider CLI: mistral default, override [agents.pi] provider/models for your setup
 			"codex":  {Command: []string{"codex", "--no-daemon", "--model", "{model}", "-c", "model_reasoning_effort={effort}"}, Provider: "openai"},
 			"vibe":   {Command: []string{"vibe", "--trust", "--agent", "auto-approve"}, Provider: "mistral"}, // no {model}/{effort}: its model is vibe's own active_model; per model: one [agents.vibe-<name>] with --agent vibe-<name>
 		},
