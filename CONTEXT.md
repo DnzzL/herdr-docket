@@ -137,13 +137,16 @@ _Avoid_: heartbeat, health check, kill switch
 
 **Gate**:
 The pre-ready freshness check that runs when a worker says `ready`, before
-the task enters review. It verifies the worktree is clean, the proof and
-shape name the current HEAD, the proof's referenced files exist, and the
-branch diff holds no secrets; at accept it refuses when HEAD moved after
-ready. Each check is a `docket settings` key under `[gate]`
+the task enters review (ADR 0016). It verifies the worktree is clean, the
+proof and shape name the current HEAD, the proof's referenced files exist,
+and the branch diff holds no secrets; at accept it refuses when HEAD moved
+after ready. Each check is a `docket settings` key under `[gate]`
 (`gate.clean_tree`, `gate.head_tested`, `gate.proof_synced`,
 `gate.refs_exist`, `gate.no_secrets`, `gate.no_amend`); `gate.on` is the
 master switch. Every check defaults to on; a repo can tune or disable each.
 The gate fails closed — it names the failed check and blocks the transition,
 never auto-fixes or auto-commits. Git-dependent checks are skipped outside a
-git repo. _Avoid_: lint, CI, pre-commit hook
+git repo; inside one, a git error, an unset base, or a base that is the
+task's own branch fails the check, never skips it — `no_secrets` scans
+merge-base..HEAD and needs the task's base branch to do it.
+_Avoid_: lint, CI, pre-commit hook

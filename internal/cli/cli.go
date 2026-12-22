@@ -840,7 +840,7 @@ func (c *cmd) ready(ctx context.Context, args []string) error {
 		return err
 	}
 	head := a.Head(ctx, t)
-	tg := gate.Target{Repo: t.Repo, Worktree: t.Worktree, Proof: p, Head: head, Base: t.Base}
+	tg := gate.Target{Worktree: t.Worktree, Proof: p, Head: head, Base: t.Base}
 	if res := gate.Check(ctx, cfg, tg); !res.OK() {
 		return fmt.Errorf("ready: freshness gate failed:\n%s", res.Error())
 	}

@@ -43,10 +43,9 @@ func (r Result) Error() string {
 	return strings.Join(lines, "\n")
 }
 
-// Target is what the checks run against: the task's repo, worktree, proof,
-// and the commits they compare.
+// Target is what the checks run against: the task's worktree, proof, and
+// the commits they compare.
 type Target struct {
-	Repo     string // the task's repo; resolves the base branch when Base is empty
 	Worktree string // the task's worktree; "" when the task works in place
 	Proof    string // path to the proof file
 	Head     string // the branch's current commit; "" outside git
@@ -84,8 +83,9 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 //
 // Git-dependent checks (clean_tree, no_secrets) are skipped when the
 // worktree is not inside a git repo: a task that works in place outside git
-// has no HEAD to compare against. The HEAD checks run whenever a head is
-// known, which already implies git.
+// has no HEAD to compare against. Inside a repo they fail closed: any git
+// error fails the check, never skips it. The HEAD checks run whenever a head
+// is known, which already implies git.
 func Check(ctx context.Context, cfg config.Config, tg Target) Result {
 	var r Result
 	g := cfg.Gate
@@ -306,39 +306,47 @@ func findBase(root, name string) bool {
 
 // checkNoSecrets fails when the branch diff (base..HEAD) or the uncommitted
 // changes contain something that looks like a secret. Only added lines are
-// scanned: context lines already live on the base. The base is tg.Base, or
-// the repo's current branch when unset; when neither resolves, the branch
-// diff is skipped and the uncommitted changes are still scanned.
+// scanned: context lines already live on the base. It fails closed inside a
+// git repo: an unset base, a base that is the task's own branch or a
+// detached HEAD, an unresolvable base, or any git error fails the check with
+// a message naming what to fix — the scan is never silently skipped. Only a
+// worktree outside git skips it (see Check).
 func checkNoSecrets(ctx context.Context, tg Target) *Failure {
-	repo := tg.Repo
-	if repo == "" {
-		repo = tg.Worktree
+	fail := func(format string, args ...any) *Failure {
+		return &Failure{Check: "gate.no_secrets", Reason: fmt.Sprintf(format, args...)}
 	}
-	base := tg.Base
-	if base == "" {
-		base, _ = git(ctx, repo, "rev-parse", "--abbrev-ref", "HEAD")
+	if tg.Base == "" {
+		return fail("no base branch recorded; the committed diff cannot be scanned — re-add the task with --base, or disable gate.no_secrets")
 	}
-	if base != "" {
-		if mb, err := git(ctx, tg.Worktree, "merge-base", "HEAD", base); err == nil {
-			if diff, err := git(ctx, tg.Worktree, "diff", "--unified=0", mb+"..HEAD"); err == nil {
-				if m := matchSecret(addedLines(diff)); m != "" {
-					return &Failure{
-						Check:  "gate.no_secrets",
-						Reason: fmt.Sprintf("committed diff %s..HEAD contains a possible secret: %q", base, truncate(m, 40)),
-					}
-				}
-			}
-		}
+	own, err := git(ctx, tg.Worktree, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return fail("cannot read the current branch: %v", err)
+	}
+	if tg.Base == own || tg.Base == "HEAD" {
+		return fail("base %q is the task's own branch or a detached HEAD; the committed diff would be empty — check the task's base branch, or disable gate.no_secrets", tg.Base)
+	}
+	mb, err := git(ctx, tg.Worktree, "merge-base", "HEAD", tg.Base)
+	if err != nil {
+		return fail("cannot resolve base %s: %v — check the task's base branch, or disable gate.no_secrets", tg.Base, err)
+	}
+	diff, err := git(ctx, tg.Worktree, "diff", "--unified=0", mb+"..HEAD")
+	if err != nil {
+		return fail("cannot read the committed diff %s..HEAD: %v", tg.Base, err)
+	}
+	if m := matchSecret(addedLines(diff)); m != "" {
+		return fail("committed diff %s..HEAD contains a possible secret: %q", tg.Base, truncate(m, 40))
 	}
 	// Uncommitted changes: the added lines of the diff against HEAD, plus
 	// every untracked file, which git diff does not show.
 	var content strings.Builder
-	if diff, err := git(ctx, tg.Worktree, "diff", "--unified=0", "HEAD"); err == nil {
-		content.WriteString(addedLines(diff))
+	udiff, err := git(ctx, tg.Worktree, "diff", "--unified=0", "HEAD")
+	if err != nil {
+		return fail("cannot read the uncommitted diff: %v", err)
 	}
+	content.WriteString(addedLines(udiff))
 	status, err := git(ctx, tg.Worktree, "status", "--porcelain")
 	if err != nil {
-		return nil
+		return fail("cannot read git status: %v", err)
 	}
 	for _, line := range strings.Split(status, "\n") {
 		if !strings.HasPrefix(line, "?? ") {
@@ -354,10 +362,7 @@ func checkNoSecrets(ctx context.Context, tg Target) *Failure {
 		}
 	}
 	if m := matchSecret(content.String()); m != "" {
-		return &Failure{
-			Check:  "gate.no_secrets",
-			Reason: fmt.Sprintf("uncommitted changes contain a possible secret: %q", truncate(m, 40)),
-		}
+		return fail("uncommitted changes contain a possible secret: %q", truncate(m, 40))
 	}
 	return nil
 }
