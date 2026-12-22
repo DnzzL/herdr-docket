@@ -80,6 +80,13 @@ var keys = map[string]key{
 	"review.timeout":       str(func(c *Config) *string { return &c.Review.Timeout }),
 	"watchdog.stall_after": str(func(c *Config) *string { return &c.Watchdog.StallAfter }),
 	"watchdog.auto_restart": flag(func(c *Config) *bool { return &c.Watchdog.AutoRestart }),
+	"gate.on":           flag(func(c *Config) *bool { return &c.Gate.On }),
+	"gate.clean_tree":   flag(func(c *Config) *bool { return &c.Gate.CleanTree }),
+	"gate.head_tested":  flag(func(c *Config) *bool { return &c.Gate.HeadTested }),
+	"gate.proof_synced": flag(func(c *Config) *bool { return &c.Gate.ProofSynced }),
+	"gate.refs_exist":   flag(func(c *Config) *bool { return &c.Gate.RefsExist }),
+	"gate.no_secrets":   flag(func(c *Config) *bool { return &c.Gate.NoSecrets }),
+	"gate.no_amend":     flag(func(c *Config) *bool { return &c.Gate.NoAmend }),
 	"review.must_fix": {
 		get: func(c Config) string { return strings.Join(c.Review.MustFix, ",") },
 		set: func(c *Config, v string) error {

@@ -25,6 +25,7 @@ import (
 	"github.com/DnzzL/herdr-docket/internal/act"
 	"github.com/DnzzL/herdr-docket/internal/catalog"
 	"github.com/DnzzL/herdr-docket/internal/config"
+	"github.com/DnzzL/herdr-docket/internal/gate"
 	"github.com/DnzzL/herdr-docket/internal/store"
 	"github.com/DnzzL/herdr-docket/internal/task"
 )
@@ -825,11 +826,28 @@ func (c *cmd) ready(ctx context.Context, args []string) error {
 	if _, err := os.Stat(p); err != nil {
 		return fmt.Errorf("ready: proof %s: %v", *proof, err)
 	}
+	// The pre-ready freshness gate: block the transition when a check fails.
+	var t task.Task
+	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { t, err = x.Get(id); return err }); err != nil {
+		return err
+	}
+	cfg, err := c.cfg.For(t.Repo)
+	if err != nil {
+		return err
+	}
+	a, err := c.actFor(t.Repo)
+	if err != nil {
+		return err
+	}
+	head := a.Head(ctx, t)
+	if res := gate.Check(ctx, cfg, t.Worktree, p, head); !res.OK() {
+		return fmt.Errorf("ready: freshness gate failed:\n%s", res.Error())
+	}
 	_, err = c.mutate(ctx, id, func(t task.Task) (task.Task, error) { return t.Finish(p) })
 	if err != nil {
 		return err
 	}
-	var t task.Task // read back: an auto-merge may have moved it on
+	t = task.Task{} // read back: an auto-merge may have moved it on
 	if err := c.st.Do(ctx, func(x *store.Tx) (err error) { t, err = x.Get(id); return err }); err != nil {
 		return err
 	}
@@ -1244,6 +1262,17 @@ func (c *cmd) acceptTask(ctx context.Context, t task.Task) error {
 	a, err := c.actFor(t.Repo)
 	if err != nil {
 		return err
+	}
+	// The pre-ready freshness gate, check 6: HEAD must be unchanged since ready.
+	cfg, err := c.cfg.For(t.Repo)
+	if err != nil {
+		return err
+	}
+	if cfg.Gate.On && cfg.Gate.NoAmend && len(t.Heads) > 0 {
+		readyHead := t.Heads[len(t.Heads)-1]
+		if f := gate.CheckNoAmend(ctx, t.Worktree, readyHead); f != nil {
+			return fmt.Errorf("%s: freshness gate failed: %s", t.ID, f.Error())
+		}
 	}
 	moved := t.Review && t.BaseHead != "" && a.BaseHead(ctx, t) != t.BaseHead // since the reviewer's last round
 	merge := a.Merge
