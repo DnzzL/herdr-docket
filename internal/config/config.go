@@ -9,6 +9,7 @@ import (
 	"maps"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -173,6 +174,22 @@ type Automation struct {
 	Model   string `toml:"model"`   // optional
 }
 
+// defaultNotifyCommand picks the built-in notify.command for goos. Darwin
+// keeps the osascript one byte-identical; Linux tries notify-send first and
+// falls back to gdbus over the session D-Bus; other platforms get no command
+// (Notify treats an empty command as a no-op). Values travel only in
+// $DOCKET_TITLE and $DOCKET_MSG, never in the command text.
+func defaultNotifyCommand(goos string) string {
+	switch goos {
+	case "darwin":
+		return `osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")'`
+	case "linux":
+		return `command -v notify-send >/dev/null 2>&1 && notify-send "$DOCKET_TITLE" "$DOCKET_MSG" || gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify docket 0 "" "$DOCKET_TITLE" "$DOCKET_MSG" '[]' '{}' 5000`
+	default:
+		return ""
+	}
+}
+
 func Default() Config {
 	return Config{
 		MaxRunning:    4,
@@ -194,7 +211,7 @@ func Default() Config {
 			"vibe":   {Command: []string{"vibe", "--trust", "--agent", "auto-approve"}, Provider: "mistral"}, // no {model}/{effort}: its model is vibe's own active_model; per model: one [agents.vibe-<name>] with --agent vibe-<name>
 		},
 		Notify: Notify{
-			Command:     `osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")'`,
+			Command:     defaultNotifyCommand(runtime.GOOS),
 			Ready:       true,
 			ReadyFormat: DefaultReadyFormat,
 		},
