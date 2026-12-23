@@ -2,7 +2,7 @@
 
 What changed for someone using the plugin. Dates are release dates.
 
-## v2.0.0 — unreleased
+## v2.0.0 — 2026-12-23
 
 - **Model catalog (models.dev)**: `docket models [--provider P | --agent A] [--json] [--refresh]` lists a cached copy of [models.dev](https://models.dev)'s `api.json` — per provider, each model's id, name, context window, input/output price per MTok and reasoning options; with `--agent A`, the models in its `models` list are marked `*`. The cache is `~/.local/share/docket/models.json` (24h TTL, fetched once through the same LC_ALL=C spawn path as every subprocess, 30s timeout); offline it falls back to the cache of any age, or says "no cache yet" and fails when there is none, and `--refresh` exits non-zero when its fetch fails. A new optional `[agents.<name>] provider` key (models.dev provider id; defaults claude=anthropic, codex=openai, vibe=mistral) selects the agent's provider; agents without one are skipped. From the cached prices, `docket agents` derives each model's **tier** — output under $1/MTok `cheap`, under $10 `standard`, else `premium`, shown as `opus (premium, $25/MTok)` — and the panel shows it too; a hand-set `[agents.*.tiers]` still wins. Display only: nothing picks a model automatically, and `--json` only adds fields (`provider`, derived `tiers`).
 - `docket agents [--repo DIR] [--json]` also shows each model's **tier** — an optional display-only label from `[agents.<name>.tiers]` (at most 24 chars, no newline; machine file only, never a `docket settings` key) — and this repo's **role defaults** (worker / review / captain, as agent·model·effort with the `worker.agent`-style keys that change them); `--json` keeps the old fields, adds `tiers`, and gains a `roles` object. `docket show <id>` prints `agent: A  model: M  effort: E` when the task has them. The panel's model dropdown shows the tier.
@@ -70,6 +70,23 @@ What changed for someone using the plugin. Dates are release dates.
   agent and model lists in the panel.
 - `[task] setup` and `finish` steps for every worker. Pull request text comes
   from the `pr` skill, and branches no longer mention docket.
+- Liveness watchdog and review/worker timeouts (HD-12): a worker or reviewer
+  that stops making progress is detected and surfaced instead of hanging
+  silently.
+- Pre-ready freshness gate (HD-13): a task cannot be marked ready unless its
+  worktree is clean and its proof/shape are synced to HEAD. The gate scans the
+  branch diff for secrets, fails closed on git errors, and records the decision
+  in ADR 0016.
+- Notify the person when a task is ready for acceptance (HD-14): a one-line
+  notification fires through `notify.command` on every ready transition,
+  configurable via `notify.ready` (on/off) and `notify.ready_format`
+  (default `{id} ready to accept: {title} ({repo})`).
+- Cross-platform default `notify.command` (HD-15): the built-in default is
+  picked by OS at startup — osascript on darwin (byte-identical to before),
+  notify-send with gdbus fallback on linux, no-op elsewhere. An explicit
+  `[notify] command` in config still wins.
+- Pi default models: mistral-5-flash and nano added to the pi agent's default
+  model list.
 
 ## v0.4.0 — 2026-11-25
 
