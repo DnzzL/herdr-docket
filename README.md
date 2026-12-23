@@ -433,7 +433,8 @@ is kept. Agent commands, providers and model tiers (`[agents.*]`,
 
 ## Config: `~/.config/docket/config.toml`
 
-All keys are optional. These are the defaults:
+All keys are optional. These are the defaults (`notify.command` is picked by
+OS — see its entry below):
 
 ```toml
 max_running = 4                    # tasks at once, per repo
@@ -511,6 +512,9 @@ provider = "mistral"
 # command = ["vibe", "--trust", "--agent", "opus"]
 
 [notify]                           # $DOCKET_TITLE and $DOCKET_MSG are set
+# Default picked by OS at startup; shown here is the macOS one. Linux gets
+# notify-send (with gdbus over the session D-Bus as fallback); other platforms
+# get no command (notify is a no-op). Override with your own:
 command = '''osascript -e 'display notification (system attribute "DOCKET_MSG") with title (system attribute "DOCKET_TITLE")' '''
 # phone: command = 'curl -s -d "$DOCKET_TITLE: $DOCKET_MSG" ntfy.sh/<your-topic>'
 
